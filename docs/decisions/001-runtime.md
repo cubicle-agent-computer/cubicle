@@ -37,5 +37,11 @@ These come from a laptop on the systrap platform with no warm pool. They aren't 
 ## What this changes for week 3
 agent-sandbox v1.0.12 already includes the `SandboxTemplate`, `SandboxClaim` and `SandboxWarmPool` CRDs. The week-3 warm pool should be built on `SandboxWarmPool`, not written from scratch. Check that claiming a sandbox from the pool gets a warm start under 2 s.
 
+## v0.2.0: hardening and the escape suite
+- **Sandbox defaults:** the `cubicle-sandboxes` namespace with a default-deny NetworkPolicy (ingress and egress); non-root (uid 1000), `drop: ALL` capabilities, `allowPrivilegeEscalation: false`, RuntimeDefault seccomp, no service-account token, `enableServiceLinks: false`.
+- **Finding: the policy race.** A gVisor pod could still reach the Kubernetes API for a few seconds after it was Ready (open at +0 s, blocked by +5 s; 2.2 s in the v0.2.0 run). The policy is eventually consistent, and an agent would start in that window. **Rule:** never hand out a sandbox until an in-guest probe shows the deny is in force (`wait_isolated`). The week-3 control API and the warm pool must enforce this before `create` returns. On EKS, check whether the VPC CNI network-policy agent has a strict mode that denies by default until policies are applied, and use it.
+- **Finding:** `dmesg` fails for non-root, so the "is it sandboxed?" check now compares the guest kernel (`4.19.0-gvisor`) with the host kernel (`6.2.0`).
+- **The escape suite was checked against a broken sandbox.** With runc, root, capabilities, a token and no policy, 10 of 12 checks fail. E06 (runtime sockets) still passed because no hostPath was mounted, so add a hostPath mutation when the Kata template lands. E12 (IMDS) is skipped locally and only means something on EKS.
+
 ## Not covered yet
-Kata on nested-virt EKS and the benchmarks are week 2. The escape suite and egress-deny suite are also week 2. The Recorder is week 4.
+Kata on nested-virt EKS and the benchmarks are week 2. The egress-deny suite (public internet) is also week 2, written to fail until the week-5 proxy. The Recorder is week 4.

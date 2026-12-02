@@ -2,7 +2,7 @@
 export DOCKER_HOST ?= unix:///var/run/docker.sock
 export KUBECONFIG := $(CURDIR)/.cache/kubeconfig
 
-.PHONY: up down smoke
+.PHONY: up down smoke escape check
 up:
 	infra/local/up.sh
 down:
@@ -10,3 +10,7 @@ down:
 smoke:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/smoke.sh
+escape:
+	@test -f $(KUBECONFIG) || $(MAKE) up
+	scripts/escape.sh
+check: smoke escape

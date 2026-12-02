@@ -46,6 +46,7 @@ TOML
 docker exec "$NODE" systemctl restart containerd
 kubectl wait --for=condition=Ready node --all --timeout=180s
 kubectl apply -f infra/local/runtimeclass.yaml
+kubectl apply -f infra/local/sandbox-policy.yaml
 
 # 5. agent-sandbox controller.
 kubectl apply --server-side -f "$AS" >/dev/null

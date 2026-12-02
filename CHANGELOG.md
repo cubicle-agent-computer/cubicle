@@ -2,6 +2,14 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.2.0 (3 Dec 2026)
+- **Escape suite** (`make escape`, `scripts/escape.sh`): 12 checks from inside a sandbox. They cover kernel, service-account token, capabilities, root, runtime sockets, the Kubernetes API, the kubelet, pods in the same and other namespaces, cluster DNS, and cloud metadata. Each check also runs from a plain control pod, where it must succeed, so a "blocked" result can't be vacuous.
+- **Hardened sandboxes:** they run in the `cubicle-sandboxes` namespace with a default-deny NetworkPolicy. They're non-root with all capabilities dropped, no privilege escalation, no service-account token and no service env links.
+- **Hand-out gate:** `create_sandbox` followed by `wait_isolated` won't return a sandbox until the network deny is in force. kindnet enforces policy about 2–5 s *after* a pod is Ready.
+- The smoke test's isolation check now compares the guest kernel with the host kernel instead of grepping `dmesg`, which non-root users can't read. The same check will work for Kata.
+- `make check` = smoke + escape. The release rule now requires it.
+- **Check:** on a fresh cluster, `make check` passes 11 checks with 1 skip (no metadata service locally). Against a deliberately weakened sandbox (runc, root, capabilities, token, no policy), 10 of the 12 checks fail and the suite exits 1.
+
 ## v0.1.0 (3 Dec 2026)
 - Local dev loop: `make up` builds a fresh kind cluster with gVisor as RuntimeClass `sandbox-local` and the agent-sandbox v1.0.12 controller. gVisor is pinned and sha512-checked.
 - `make smoke` creates a Sandbox, checks that it really runs under gVisor, execs a command, writes and reads a file, and deletes it.
