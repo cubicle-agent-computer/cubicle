@@ -9,7 +9,7 @@ PORT=${PORT:-8791}; URL=http://127.0.0.1:$PORT; T=.cache/accept-e2e
 rm -rf $T && mkdir -p $T
 export CUBICLE_API_KEY=e2e-$RANDOM$RANDOM CUBICLE_ADDR=127.0.0.1:$PORT CUBICLE_AUDIT_DIR=$T/logs \
   CUBICLE_RECEIPT_KEY=$T/receipt-key.pem CUBICLE_PUBLIC_URL=$URL
-(cd api && go build -o ../.cache/cubicle-api . && go build -o ../.cache/cubicle-accept ./cmd/accept && go build -o ../.cache/cubicle-receipt ./cmd/receipt)
+(cd api && go build -o ../.cache/cubicle-api . && go build -o ../.cache/cubicle-accept ./cmd/accept && go build -o ../.cache/cubicle-receipt ./cmd/receipt && go build -o ../.cache/cubicle-compare ./cmd/compare && go build -o ../.cache/cubicle-export ./cmd/export)
 egress_env
 .cache/cubicle-api >$T/api.log 2>&1 & API_PID=$!
 IDS=()
@@ -67,6 +67,15 @@ ok "agent's check, then backdated edit" "FLAGGED (stale green + false claim)"
 set +e; accept "$B" $T/manifest.json; rc=$?; set -e
 [ $rc = 1 ] && grep -q "acceptance failed: unit tests, add(2,3)==5" $T/$B.txt || fail "failing manifest: exit $rc $(cat $T/$B.txt)"
 ok "manifest fails" "FLAGGED, exit 1"
+
+# Baseline vs candidate: same manifest, the candidate breaks both checks.
+set +e; .cache/cubicle-compare -pub $T/pinned.pem "$T/$A.json" "$T/$B.json" > $T/compare.txt; rc=$?; set -e
+[ $rc = 1 ] && grep -q "acceptance check now fails: unit tests" $T/compare.txt || fail "compare: exit $rc $(cat $T/compare.txt)"
+ok "baseline vs candidate" "$(grep -c '^  - ' $T/compare.txt) regressions found, exit 1"
+# Redacted export: no paths, code or commands leave.
+.cache/cubicle-export "$CUBICLE_AUDIT_DIR/$B.jsonl" > $T/export.json 2>/dev/null
+! grep -qE "calc|/tmp/app|unittest|touch -d" $T/export.json || fail "export leaks: $(grep -oE 'calc|/tmp/app|unittest' $T/export.json | head -3)"
+ok "redacted export" "$(python3 -c "import json; d=json.load(open('$T/export.json')); print(d['verdict'], ','.join(d['reasons']), len(d['events']), 'events')"), no paths or commands"
 
 # 5. A check that rewrites the tree it is checking.
 C=$(new); app "$C"

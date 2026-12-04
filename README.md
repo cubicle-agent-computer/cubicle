@@ -16,10 +16,11 @@ make mcp-e2e # MCP server over stdio: protocol, all 5 tools, an agent-style writ
 make receipt-e2e # recorder + receipts: stale green, false claims, completeness, hash chain
 make egress-e2e  # egress proxy: allowlist, CONNECT, private-address refusal, Learning mode, receipt network section
 make secrets-e2e # secret injection (placeholder in, real value out, scrubbed on the way back) and Revoke
-make accept-e2e  # acceptance manifest run by Cubicle, signed receipts, backdated-edit detection, Replay
+make accept-e2e  # acceptance manifest run by Cubicle, signed receipts, backdated-edit detection, Replay, compare, export
+make tf-check    # terraform fmt (and validate once the AWS provider is installed) for infra/aws
 make egress  # rebuild and redeploy the egress proxy on a live cluster
 make demo    # interview prototypes from a real recorded session: .cache/demo/{replay.html,receipt.txt,evidence.html}
-make check   # unit + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e + secrets-e2e + accept-e2e (required before every release)
+make check   # unit + tf-check + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e + secrets-e2e + accept-e2e (required before every release)
 ```
 
 ## Recorder and receipts
@@ -48,6 +49,13 @@ Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies
 - The receipt lists each granted secret and how often it was used, the TLS key exchange on intercepted connections (hybrid post-quantum `X25519MLKEM768` by default), and **flags edits to agent or CI configuration** (`.claude/`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.github/workflows/` and similar).
 - **MCP:** the operator sets the policy in the MCP server's environment (`CUBICLE_EGRESS_ALLOW`, `CUBICLE_EGRESS_MODE`, `CUBICLE_SECRETS="GH_TOKEN@api.github.com"`). The agent can't change it.
 
+## Evidence, crypto pack and support tools
+- **Evidence report v0** (`api/cmd/evidence`, `make demo`): architecture and data flow, isolation controls from the live escape run, a receipt roll-up (stale-green rate, false claims caught, acceptance pass rate, blocked egress, secret injections, revokes), the deployed configuration, and a **draft** SOC 2 / ISO 27001 / HIPAA control mapping (not reviewed by an auditor).
+- **Crypto posture:** [docs/security/crypto.md](docs/security/crypto.md) lists every cryptographic use with its file, and [cbom.cdx.json](docs/security/cbom.cdx.json) is the CycloneDX CBOM. A unit test keeps the CBOM in step with the receipt algorithm.
+- **Baseline vs candidate:** `go run ./api/cmd/compare [-pub key.pem] base cand` compares two runs of the same manifest (logs or signed receipts) and exits 1 on any regression.
+- **Redacted diagnostic export:** `go run ./api/cmd/export log.jsonl` prints allowlisted metadata only (no commands, paths, hosts or output; identifiers are keyed hashes the customer can match back), so it can be read before it's sent.
+- **AWS install:** [infra/aws](infra/aws/README.md) is the Terraform module for the customer's account. Written and fmt-clean; not yet applied.
+
 ## MCP server
 `mcp/` is a stdio MCP server with tools `create_sandbox`, `run_command`, `write_file`, `read_file`, `get_receipt` and `destroy_sandbox`. `get_receipt` lets the agent check its own work before it reports done. It calls the control API (`CUBICLE_URL`, `CUBICLE_API_KEY`). To use it with Claude Code, see [docs/demo.md](docs/demo.md).
 
@@ -72,7 +80,7 @@ Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies
 make down    # delete the cluster
 ```
 
-Layout: `infra/` (local cluster now, Terraform later) · `api/` (Go control API) · `proxy/` (egress proxy) · `mcp/` (MCP server) · `scripts/` · `docs/decisions/` (technical decision records).
+Layout: `infra/local` (kind cluster) · `infra/aws` (Terraform) · `api/` (Go control API) · `proxy/` (egress proxy) · `mcp/` (MCP server) · `scripts/` · `docs/decisions/` (technical decision records).
 
 ## Releases
 Every code change goes through the same steps: a branch, a PR to `main`, `make check` passing, a `CHANGELOG.md` entry that names the check, then a tagged GitHub release. Nothing reaches `main` outside a release.

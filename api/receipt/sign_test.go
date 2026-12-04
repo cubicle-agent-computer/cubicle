@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,5 +51,13 @@ func TestSignVerify(t *testing.T) {
 	// Reloading the key file gives the same key.
 	if k2, _ := LoadOrCreateKey(filepath.Join(t.TempDir(), "k.pem")); k2 != nil && KeyID(&k2.PublicKey) == KeyID(&key.PublicKey) {
 		t.Fatal("a new path should make a new key")
+	}
+}
+
+// The crypto evidence pack must name the algorithm the code actually signs with.
+func TestCBOMListsReceiptAlg(t *testing.T) {
+	b, err := os.ReadFile("../../docs/security/cbom.cdx.json")
+	if err != nil || !strings.Contains(string(b), `"name": "`+Alg+`"`) {
+		t.Fatalf("docs/security/cbom.cdx.json must list %s (%v)", Alg, err)
 	}
 }

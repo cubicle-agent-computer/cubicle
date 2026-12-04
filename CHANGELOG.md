@@ -2,6 +2,19 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.11.0 (4 Dec 2026)
+- **Evidence report v0:** adds a receipt roll-up (stale-green rate, false "tests pass" claims caught, acceptance pass rate, why receipts weren't VERIFIED, destinations reached and blocked, secret injections, revokes and the slowest cut), the egress proxy configuration, the egress proxy in the data-flow diagram, and a **draft** control mapping to SOC 2, ISO 27001 and HIPAA. The mapping is marked as not reviewed by an auditor.
+- **Crypto posture evidence pack** (PLAN §4.6 item 1): `docs/security/crypto.md` (every cryptographic use, with its file, quantum status and plan, plus answers to the standard vendor questions) and `docs/security/cbom.cdx.json` (CycloneDX 1.6 CBOM).
+- **Baseline vs candidate** (`cmd/compare`, v6 pilot slice): compares two runs of the same manifest, from logs or signed receipts, and exits 1 on a regression (worse verdict, a check that now fails, more blocked egress, or different manifests).
+- **Redacted diagnostic export** (`cmd/export`, v6 pilot slice): allowlisted metadata only. Commands become a program name from a fixed list, paths and hosts become keyed hashes, and receipt reasons become categories.
+- **Terraform module** `infra/aws` (not applied): private-endpoint EKS with KMS-encrypted secrets and audit logs, a tainted sandbox node group (IMDSv2 only, hop limit 1, encrypted disks), an Object Lock (compliance mode) audit bucket, a KMS P-384 receipt-signing key, Secrets Manager containers whose values never enter state, and IRSA roles where only the egress proxy can read secrets and sandboxes get no AWS identity.
+- **Checks:**
+  - `make unit`: the export leaks none of six planted sensitive strings and its refs depend on the key; compare finds regressions and improvements and refuses different manifests; the CBOM names the receipt algorithm.
+  - `make accept-e2e`: compare finds 3 regressions between a passing and a failing run (exit 1); the export of a real session holds no paths, file names or commands.
+  - New `make tf-check` (in `make check`): `terraform fmt` passes. `validate` runs once the AWS provider is installed, which hasn't happened yet (it's a download).
+  - `make demo` asserts the Evidence report summarises receipts and shows every isolation control passing.
+  - `make check` passes on a fresh cluster.
+
 ## v0.10.0 (4 Dec 2026)
 - **Signed receipts:** DSSE envelopes (the in-toto signing format) signed with ECDSA P-384 / SHA-384. The algorithm is also inside the signed payload, so it can't be downgraded (PLAN §4.6: "add the algorithm field now"). `?format=signed`, `GET /receipt-key.pem`, and `receipt sign` / `receipt verify` for offline checks. ML-DSA-65 as a second signature is still to come (no Go standard-library support yet).
 - **Acceptance manifest and runner** (first item of the v6 pilot slice): `POST /sandboxes/{id}/accept` runs the customer's checks as Cubicle (not the agent) on the final tree, records the manifest's SHA-256 and version and the tree digest before and after, and lets the manifest decide the verdict. `cmd/accept` is the customer-side CI runner: it sends the manifest, verifies the signed receipt against a pinned key, and exits 0 only when VERIFIED.

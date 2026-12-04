@@ -1,13 +1,15 @@
 // Command evidence renders the Evidence report v0 prototype (HTML) from the live config,
 // the escape-suite output and the sandbox audit logs.
-// Usage: evidence -escape escape.txt -template sandbox-pool.yaml -policy sandbox-policy.yaml logs/*.jsonl > evidence.html
+// Usage: evidence -escape escape.txt -template sandbox-pool.yaml -policy sandbox-policy.yaml -egress egress.yaml logs/*.jsonl > evidence.html
 package main
 
 import (
 	"bufio"
 	"flag"
+	"fmt"
 	"html/template"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ func main() {
 	esc := flag.String("escape", "", "escape suite output")
 	tpl := flag.String("template", "", "sandbox template YAML")
 	pol := flag.String("policy", "", "network policy YAML")
+	egr := flag.String("egress", "", "egress proxy deployment YAML")
 	flag.Parse()
 	var controls []control
 	pass, total := 0, 0
@@ -47,6 +50,8 @@ func main() {
 	}
 	verdicts := map[string]int{}
 	sessions, cmds, checks := 0, 0, 0
+	var sum summary
+	reasons := map[string]int{}
 	for _, p := range flag.Args() {
 		evs, err := audit.Read(p)
 		if err != nil {
@@ -58,13 +63,120 @@ func main() {
 		cmds += r.Execs
 		checks += len(r.Checks)
 		verdicts[r.Verdict]++
+		sum.add(r, reasons)
 	}
+	sum.finish(reasons, sessions)
 	read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
 	page.Execute(os.Stdout, map[string]any{
 		"Date": time.Now().Format("2 Jan 2006"), "Controls": controls, "Pass": pass, "Total": total,
 		"Sessions": sessions, "Cmds": cmds, "Checks": checks, "Verdicts": verdicts,
-		"Template": read(*tpl), "Policy": read(*pol),
+		"Template": read(*tpl), "Policy": read(*pol), "Egress": read(*egr), "S": sum, "Mapping": mapping,
 	})
+}
+
+// summary is the receipt roll-up for the report period (RECEIPTS.md §2.5, week 8).
+type summary struct {
+	StaleGreen, ClaimFlags, Accepted, AcceptPassed int
+	Reached, Blocked, Learned                      int
+	Hosts                                          []string
+	BlockedHosts                                   []string
+	SecretUses, Revokes                            int
+	RevokeMaxMs                                    int64
+	ConfigEdits                                    int
+	StaleRate                                      string
+	Reasons                                        []reasonCount
+	hosts, blocked                                 map[string]bool
+}
+
+type reasonCount struct {
+	Reason string
+	N      int
+}
+
+func (s *summary) add(r receipt.Receipt, reasons map[string]int) {
+	if s.hosts == nil {
+		s.hosts, s.blocked = map[string]bool{}, map[string]bool{}
+	}
+	for _, why := range r.Reasons {
+		switch {
+		case strings.Contains(why, "stale green"):
+			s.StaleGreen++
+			reasons["stale green (checks passed, then files changed)"]++
+		case strings.Contains(why, "the agent claimed"):
+			s.ClaimFlags++
+			reasons["agent's claim contradicted by the record"]++
+		case strings.Contains(why, "blocked egress"):
+			reasons["blocked egress attempt"]++
+		case strings.Contains(why, "agent or CI configuration"):
+			reasons["agent edited agent/CI configuration"]++
+		case strings.Contains(why, "failed"):
+			reasons["a check failed on the final code"]++
+		case strings.Contains(why, "no tests"):
+			reasons["no checks run"]++
+		default:
+			reasons[why]++
+		}
+	}
+	for _, h := range r.Network.Allowed {
+		s.Reached += h.Attempts
+		s.hosts[h.Host] = true
+	}
+	for _, h := range r.Network.Learned {
+		s.Learned += h.Attempts
+		s.hosts[h.Host] = true
+	}
+	for _, h := range r.Network.Blocked {
+		s.Blocked += h.Attempts
+		s.blocked[h.Host] = true
+	}
+	for _, u := range r.Secrets {
+		s.SecretUses += u.Uses
+	}
+	if r.Revoke != nil {
+		s.Revokes++
+		if r.Revoke.NetworkMs > s.RevokeMaxMs {
+			s.RevokeMaxMs = r.Revoke.NetworkMs
+		}
+	}
+	if r.Acceptance != nil {
+		s.Accepted++
+		if r.Verdict == receipt.Verified {
+			s.AcceptPassed++
+		}
+	}
+	if len(r.ConfigEdits) > 0 {
+		s.ConfigEdits++
+	}
+}
+
+func (s *summary) finish(reasons map[string]int, sessions int) {
+	for h := range s.hosts {
+		s.Hosts = append(s.Hosts, h)
+	}
+	for h := range s.blocked {
+		s.BlockedHosts = append(s.BlockedHosts, h)
+	}
+	sort.Strings(s.Hosts)
+	sort.Strings(s.BlockedHosts)
+	for k, v := range reasons {
+		s.Reasons = append(s.Reasons, reasonCount{k, v})
+	}
+	sort.Slice(s.Reasons, func(i, j int) bool { return s.Reasons[i].N > s.Reasons[j].N })
+	s.StaleRate = "n/a"
+	if sessions > 0 {
+		s.StaleRate = fmt.Sprintf("%.0f%%", 100*float64(s.StaleGreen)/float64(sessions))
+	}
+}
+
+// mapping is a DRAFT mapping of Cubicle's tested controls to common frameworks. It has not
+// been reviewed by an auditor; it tells a reviewer where to look, not that a control is met.
+var mapping = [][4]string{
+	{"Isolation (E01–E11)", "gVisor guest kernel, non-root, no capabilities, no Kubernetes token, cluster unreachable", "SOC 2 CC6.1, CC6.8 · ISO 27001 A.8.22 (segregation of networks)", "Escape suite, section 3"},
+	{"Egress control (E13–E18)", "Default-deny; allowlist through the egress proxy; private and metadata addresses refused", "SOC 2 CC6.6 · ISO 27001 A.8.20, A.8.22", "Escape suite, network activity in section 4"},
+	{"Credential handling", "Secrets injected by the proxy for one host; the agent holds a placeholder", "SOC 2 CC6.1, CC6.7 · ISO 27001 A.5.17, A.8.24", "Secret uses in section 4"},
+	{"Activity logging", "Hash-chained log of every command, file change and connection", "SOC 2 CC7.2 · ISO 27001 A.8.15, A.8.16 · HIPAA §164.312(b)", "Sections 4 and 5"},
+	{"Response", "Revoke cuts network and credentials, then kills the sandbox; time recorded", "SOC 2 CC7.4 · ISO 27001 A.5.26", "Revokes in section 4"},
+	{"Change verification", "Receipts: checks re-run on the final code; customer acceptance manifest", "SOC 2 CC8.1 · ISO 27001 A.8.32", "Receipt summary, section 4"},
 }
 
 var page = template.Must(template.New("e").Parse(`<!doctype html><html><head><meta charset="utf-8">
@@ -95,7 +207,8 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px
                                                    │ claims from warm pool, waits for isolation
                                                    ▼
                           Sandbox: gVisor guest kernel · non-root · no capabilities · no K8s token
-                          Network: default-deny (no internet, no cluster, no metadata)
+                          Network: default-deny; only exit is the egress proxy (allowlist per sandbox,
+                                   private/metadata addresses refused, secrets injected per host)
                                                    │ every command + file change
                                                    ▼
                           Audit log: append-only, hash-chained JSONL in your storage (S3 in production)
@@ -106,13 +219,19 @@ No vendor control plane. No outbound connection to Cubicle.</div>
 <table><tr><th></th><th>ID</th><th>Control</th><th>Evidence</th></tr>
 {{range .Controls}}<tr><td class="{{.Status}}">{{.Status}}</td><td>{{.ID}}</td><td>{{.Text}}</td><td class="sub">{{.Detail}}</td></tr>{{end}}</table>
 
-<h2>4. Activity</h2>
+<h2>4. Activity and receipts</h2>
 <p>{{.Sessions}} sessions in this period. Every session has a receipt computed from the recording, independent of what the agent reported. Logs are hash-chained, so a single edited line fails verification.</p>
+<div class="kpi"><div><b>{{.S.StaleRate}}</b>stale-green rate</div><div><b>{{.S.ClaimFlags}}</b>false "tests pass" claims caught</div><div><b>{{.S.AcceptPassed}}/{{.S.Accepted}}</b>acceptance runs passed</div><div><b>{{.S.Blocked}}</b>egress attempts blocked</div><div><b>{{.S.SecretUses}}</b>secret injections (never visible to agents)</div><div><b>{{.S.Revokes}}</b>revokes{{if .S.Revokes}} (max {{.S.RevokeMaxMs}} ms to cut){{end}}</div></div>
+{{if .S.Reasons}}<table><tr><th>Why a receipt was not VERIFIED</th><th>Sessions</th></tr>{{range .S.Reasons}}<tr><td>{{.Reason}}</td><td>{{.N}}</td></tr>{{end}}</table>{{end}}
+<p class="sub">Destinations reached: {{range .S.Hosts}}{{.}} {{else}}none{{end}}<br>Destinations blocked: {{range .S.BlockedHosts}}{{.}} {{else}}none{{end}}{{if .S.ConfigEdits}}<br>Sessions where the agent edited agent or CI configuration: {{.S.ConfigEdits}}{{end}}</p>
 
 <h2>5. Configuration as deployed</h2>
 <details open><summary>Sandbox template and warm pool</summary><pre>{{.Template}}</pre></details>
 <details><summary>Network policy</summary><pre>{{.Policy}}</pre></details>
+{{if .Egress}}<details><summary>Egress proxy</summary><pre>{{.Egress}}</pre></details>{{end}}
 
-<h2>6. Control mapping (to be completed)</h2>
-<p class="sub">SOC 2 CC6.1 / CC6.6 / CC7.2, ISO 27001 A.8.16 and A.8.22, and HIPAA §164.312(b) mappings are placeholders for the Evidence v0 work in week 8.</p>
+<h2>6. Control mapping <span class="draft">DRAFT, not reviewed by an auditor</span></h2>
+<p class="sub">Where a reviewer can find evidence for each framework control. It is a pointer, not a claim that a control is met.</p>
+<table><tr><th>Area</th><th>What Cubicle does</th><th>Framework references</th><th>Evidence</th></tr>
+{{range .Mapping}}<tr><td>{{index . 0}}</td><td>{{index . 1}}</td><td>{{index . 2}}</td><td class="sub">{{index . 3}}</td></tr>{{end}}</table>
 </main></body></html>`))
