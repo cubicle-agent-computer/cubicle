@@ -8,17 +8,25 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log"
+	"math"
 	"net/http"
 	"os"
+	"sort"
 	"sync"
 	"time"
+
+	"github.com/DattDixit/cubicle/api/audit"
+	"github.com/DattDixit/cubicle/api/receipt"
 )
 
 type Server struct {
 	kube Kube
 	key  string
+	rec  *audit.Recorder
 	mu   sync.Mutex
-	pods map[string]string // sandbox id -> pod
+	pods map[string]string              // sandbox id -> pod
+	snap map[string]map[string]FileInfo // sandbox id -> last file snapshot
+	smu  map[string]*sync.Mutex         // per-sandbox: serialises snapshot diffs
 }
 
 func main() {
@@ -30,7 +38,17 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:8787"
 	}
-	s := &Server{kube: Kube{Namespace: "cubicle-sandboxes", Pool: "python-pool"}, key: key, pods: map[string]string{}}
+	dir := os.Getenv("CUBICLE_AUDIT_DIR")
+	if dir == "" {
+		dir = ".cache/audit"
+	}
+	rec, err := audit.NewRecorder(dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &Server{kube: Kube{Namespace: "cubicle-sandboxes", Pool: "python-pool"}, key: key, rec: rec,
+		pods: map[string]string{}, snap: map[string]map[string]FileInfo{}, smu: map[string]*sync.Mutex{}}
+	log.Printf("audit log dir %s", dir)
 	log.Printf("cubicle api listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, s.routes()))
 }
@@ -42,6 +60,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("PUT /sandboxes/{id}/files", s.writeFile)
 	m.HandleFunc("GET /sandboxes/{id}/files", s.readFile)
 	m.HandleFunc("DELETE /sandboxes/{id}", s.destroy)
+	m.HandleFunc("GET /sandboxes/{id}/receipt", s.receipt)
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	return s.auth(m)
 }
@@ -96,9 +115,16 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
+	base, err := s.kube.Snapshot(ctx, pod)
+	if err != nil {
+		s.kube.Release(context.Background(), id)
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
 	s.mu.Lock()
-	s.pods[id] = pod
+	s.pods[id], s.snap[id], s.smu[id] = pod, base, &sync.Mutex{}
 	s.mu.Unlock()
+	s.rec.Record(id, audit.Event{Type: "session_start", Time: start.UTC()})
 	reply(w, http.StatusCreated, map[string]any{
 		"id": id, "claim_ms": claimed.Milliseconds(), "ready_ms": time.Since(start).Milliseconds(),
 	})
@@ -122,11 +148,20 @@ func (s *Server) exec(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(req.Timeout)*time.Second)
 	defer cancel()
+	start := time.Now().UTC()
 	res, err := s.kube.Exec(ctx, pod, req.Cmd)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
+	code := res.ExitCode
+	evs, _ := s.rec.Record(r.PathValue("id"), audit.Event{Type: "exec", Time: start, Command: req.Cmd, ExitCode: &code,
+		DurationMs: res.Millis, StdoutBytes: len(res.Stdout), StderrBytes: len(res.Stderr)})
+	seq := 0
+	if len(evs) == 1 {
+		seq = evs[0].Seq
+	}
+	s.recordFileChanges(r.PathValue("id"), pod, seq)
 	reply(w, http.StatusOK, res)
 }
 
@@ -140,6 +175,7 @@ func (s *Server) writeFile(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusBadGateway, map[string]any{"error": "write failed", "stderr": res.Stderr})
 		return
 	}
+	s.recordFileChanges(r.PathValue("id"), pod, 0)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -168,6 +204,71 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	delete(s.pods, id)
+	delete(s.snap, id)
+	delete(s.smu, id)
 	s.mu.Unlock()
+	s.rec.Record(id, audit.Event{Type: "session_end"})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// recordFileChanges diffs the guest filesystem against the last snapshot and records one
+// file event per change. Event time is the file's own mtime, so receipts can order edits
+// against checks exactly when they ran as separate commands.
+func (s *Server) recordFileChanges(id, pod string, execSeq int) {
+	s.mu.Lock()
+	m := s.smu[id]
+	s.mu.Unlock()
+	if m == nil {
+		return
+	}
+	m.Lock()
+	defer m.Unlock()
+	cur, err := s.kube.Snapshot(context.Background(), pod)
+	if err != nil {
+		log.Printf("snapshot %s: %v", id, err)
+		return
+	}
+	s.mu.Lock()
+	prev := s.snap[id]
+	s.snap[id] = cur
+	s.mu.Unlock()
+	var evs []audit.Event
+	at := func(mt float64) time.Time {
+		sec, frac := math.Modf(mt)
+		return time.Unix(int64(sec), int64(frac*1e9)).UTC()
+	}
+	for p, fi := range cur {
+		old, ok := prev[p]
+		switch {
+		case !ok:
+			evs = append(evs, audit.Event{Type: "file", Path: p, Change: "created", Size: fi.Size, Time: at(fi.MTime), ExecSeq: execSeq})
+		case old != fi:
+			evs = append(evs, audit.Event{Type: "file", Path: p, Change: "modified", Size: fi.Size, Time: at(fi.MTime), ExecSeq: execSeq})
+		}
+	}
+	for p := range prev {
+		if _, ok := cur[p]; !ok {
+			evs = append(evs, audit.Event{Type: "file", Path: p, Change: "deleted", Time: time.Now().UTC(), ExecSeq: execSeq})
+		}
+	}
+	sort.Slice(evs, func(i, j int) bool { return evs[i].Path < evs[j].Path })
+	if len(evs) > 0 {
+		s.rec.Record(id, evs...)
+	}
+}
+
+// receipt works after destroy too: it reads the sandbox's audit log, not the pod.
+func (s *Server) receipt(w http.ResponseWriter, r *http.Request) {
+	evs, err := audit.Read(s.rec.Path(r.PathValue("id")))
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	rc := receipt.Build(evs, r.URL.Query().Get("claim"))
+	if r.URL.Query().Get("format") == "text" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Write([]byte(rc.Text()))
+		return
+	}
+	reply(w, http.StatusOK, rc)
 }

@@ -116,3 +116,31 @@ func (k Kube) Release(ctx context.Context, id string) error {
 	_, err := k.get(ctx, "delete", "sandboxclaim", id, "--wait=false")
 	return err
 }
+
+// FileInfo is one entry of a guest filesystem snapshot.
+type FileInfo struct {
+	Size  int64
+	MTime float64 // seconds since epoch, from the guest
+}
+
+// Snapshot lists files under the agent-writable dirs. Diffing two snapshots gives file
+// events for everything a command changed, including changes made by scripts and subprocesses.
+func (k Kube) Snapshot(ctx context.Context, pod string) (map[string]FileInfo, error) {
+	r, err := k.run(ctx, nil, "exec", pod, "--", "sh", "-c",
+		`find /tmp /home /workspace -xdev -type f -printf '%p\t%s\t%T@\n' 2>/dev/null | head -n 5000; true`)
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]FileInfo{}
+	for _, line := range strings.Split(r.Stdout, "\n") {
+		var fi FileInfo
+		parts := strings.Split(line, "\t")
+		if len(parts) != 3 {
+			continue
+		}
+		fmt.Sscan(parts[1], &fi.Size)
+		fmt.Sscan(parts[2], &fi.MTime)
+		m[parts[0]] = fi
+	}
+	return m, nil
+}

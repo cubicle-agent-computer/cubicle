@@ -2,6 +2,12 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.6.0 (4 Dec 2026)
+- **Recorder v0** (`api/audit`): an append-only, hash-chained JSONL log per sandbox. It records `session_start`, `exec` (command, exit code, duration, output sizes), `file` (created, modified or deleted, from a guest filesystem diff after each exec or write, timed by the file's own mtime) and `session_end`.
+- **Receipts** (`api/receipt`, `cmd/receipt`, `GET /sandboxes/{id}/receipt`): the verdicts are Verified, Unverified (no checks, or stale green) and Flagged (a failed final check, or a claim the record contradicts). Build caches (`__pycache__`, `.pyc`, `.pytest_cache` and others) are ignored.
+- **Checks:** 10 golden verdict cases plus a tamper test (one edited log line breaks the chain) in `make unit`. `make receipt-e2e` runs a real stale green, where a `sed` script edits code after the tests pass. That gives UNVERIFIED, and FLAGGED when the agent claims "All tests pass"; a fix-then-test session gives VERIFIED. 20 parallel execs give exactly 20 events with the chain intact. `make check` passes on a fresh cluster.
+- **Known v0 limit:** within a single command such as `pytest && edit`, the edit's order relative to the test can't be resolved. Commands run separately are ordered exactly. inotify or an in-guest recorder will fix this later.
+
 ## v0.5.0 (4 Dec 2026)
 - **MCP server** (`mcp/`, Go with no dependencies): implements JSON-RPC over stdio (initialize, ping, tools/list, tools/call) and offers 5 tools that call the control API. Tool failures come back as `isError` results, as the MCP spec requires.
 - `make mcp-e2e` (`scripts/mcp_e2e.py`) drives the server as an MCP client would. The agent-style task writes a module and a test, runs unittest and checks that it passes. `make check` now includes it.
