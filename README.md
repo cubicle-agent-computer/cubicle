@@ -14,6 +14,7 @@ make escape  # escape suite: 15 checks (host, cluster and public internet) from 
 make api-e2e # control API end to end: auth, warm create < 2 s, isolation at hand-out, exec, files, destroy
 make mcp-e2e # MCP server over stdio: protocol, all 5 tools, an agent-style write/test task
 make receipt-e2e # recorder + receipts: stale green, false claims, completeness, hash chain
+make demo    # interview prototypes from a real recorded session: .cache/demo/{replay.html,receipt.txt,evidence.html}
 make check   # unit + smoke + escape + api-e2e + mcp-e2e + receipt-e2e (required before every release)
 ```
 

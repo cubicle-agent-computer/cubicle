@@ -2,7 +2,7 @@
 export DOCKER_HOST ?= unix:///var/run/docker.sock
 export KUBECONFIG := $(CURDIR)/.cache/kubeconfig
 
-.PHONY: up down smoke escape api-e2e mcp-e2e receipt-e2e unit check
+.PHONY: up down smoke escape api-e2e mcp-e2e receipt-e2e unit demo check
 up:
 	infra/local/up.sh
 down:
@@ -22,6 +22,9 @@ mcp-e2e:
 receipt-e2e:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/receipt-e2e.sh
+demo:
+	@test -f $(KUBECONFIG) || $(MAKE) up
+	scripts/demo-artifacts.sh
 unit:
 	cd api && go vet ./... && go test ./...
 check: unit smoke escape api-e2e mcp-e2e receipt-e2e

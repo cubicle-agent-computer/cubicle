@@ -2,6 +2,13 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.7.0 (4 Dec 2026)
+- **Interview prototypes, generated from real recordings** (`make demo`, `scripts/demo-artifacts.sh`):
+  - `cmd/replay`: a self-contained HTML timeline of a session (commands, checks, file changes, the verdict and the agent's claim). It works in light and dark mode.
+  - `cmd/evidence`: an Evidence report v0 draft covering the summary, architecture and data flow, isolation controls from the live escape-suite run, recorded activity, and the deployed configuration. Control mapping is a placeholder.
+  - **The demo story:** the agent fixes a rounding bug, tests pass, then a "tidy-up" `sed` breaks it with no re-run, and the agent claims "All tests pass". The receipt is FLAGGED. A clean session is VERIFIED.
+- **Check:** `make demo` asserts the story is FLAGGED with the claim called out, that the Replay contains every command, that the clean session is VERIFIED, and that Evidence shows 14/14 controls. `make check` passes.
+
 ## v0.6.0 (4 Dec 2026)
 - **Recorder v0** (`api/audit`): an append-only, hash-chained JSONL log per sandbox. It records `session_start`, `exec` (command, exit code, duration, output sizes), `file` (created, modified or deleted, from a guest filesystem diff after each exec or write, timed by the file's own mtime) and `session_end`.
 - **Receipts** (`api/receipt`, `cmd/receipt`, `GET /sandboxes/{id}/receipt`): the verdicts are Verified, Unverified (no checks, or stale green) and Flagged (a failed final check, or a claim the record contradicts). Build caches (`__pycache__`, `.pyc`, `.pytest_cache` and others) are ignored.
