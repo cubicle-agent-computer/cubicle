@@ -51,4 +51,5 @@ kubectl apply -f infra/local/sandbox-policy.yaml
 # 5. agent-sandbox controller.
 kubectl apply --server-side -f "$AS" >/dev/null
 kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=300s
+kubectl apply -f infra/local/sandbox-pool.yaml
 echo "up: cluster '$CLUSTER' ready (KUBECONFIG=$KUBECONFIG)"

@@ -1,0 +1,35 @@
+# Hardened "python" template and a warm pool of 3. The network is left to the namespace
+# default-deny (sandbox-policy.yaml), so the template doesn't manage its own NetworkPolicy.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: python
+  namespace: cubicle-sandboxes
+spec:
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    spec:
+      runtimeClassName: sandbox-local
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: main
+        image: python:3.12-slim
+        command: ["sleep", "infinity"]
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: ["ALL"]}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: python-pool
+  namespace: cubicle-sandboxes
+spec:
+  replicas: 3
+  sandboxTemplateRef: {name: python}

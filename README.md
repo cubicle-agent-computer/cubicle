@@ -11,7 +11,22 @@ Requires Docker, kind, kubectl and make. `make up` downloads pinned gVisor and a
 make up      # fresh kind cluster + gVisor RuntimeClass "sandbox-local" + agent-sandbox controller
 make smoke   # create a hardened sandbox, prove it's sandboxed and isolated, exec, write/read a file, delete
 make escape  # escape suite: 15 checks (host, cluster and public internet) from inside a sandbox, each with a control pod that must succeed
-make check   # smoke + escape (required before every release)
+make api-e2e # control API end to end: auth, warm create < 2 s, isolation at hand-out, exec, files, destroy
+make check   # smoke + escape + api-e2e (required before every release)
+```
+
+## Control API v0
+`CUBICLE_API_KEY=... go run ./api` serves on `127.0.0.1:8787`. Every request needs the `X-API-Key` header.
+
+| Method | Path | Body / query | Returns |
+|---|---|---|---|
+| POST | `/sandboxes` | — | `{id, claim_ms, ready_ms}`, sent only once the network deny is confirmed from inside |
+| POST | `/sandboxes/{id}/exec` | `{"cmd": "...", "timeout_s": 60}` | `{stdout, stderr, exit_code, duration_ms}` |
+| PUT | `/sandboxes/{id}/files?path=` | raw bytes | 204 |
+| GET | `/sandboxes/{id}/files?path=` | — | raw bytes |
+| DELETE | `/sandboxes/{id}` | — | 204 |
+
+```text
 make down    # delete the cluster
 ```
 

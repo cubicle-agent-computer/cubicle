@@ -2,6 +2,13 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.4.0 (4 Dec 2026)
+- **Control API v0** (`api/`, Go with no dependencies): create, exec, write and read files, destroy, behind an API-key header. It uses `kubectl` through a small `Kube` type, so client-go can replace it without changing the API.
+- **Warm pool:** an agent-sandbox `SandboxTemplate` ("python", hardened) plus a `SandboxWarmPool` of 3 (`infra/local/sandbox-pool.yaml`). `create` takes a sandbox from the pool with a `SandboxClaim`.
+- **Isolation gate:** `create` returns only after a probe from inside the sandbox can't reach the Kubernetes API (0.5 s probe timeout).
+- `make api-e2e` was added to `make check`.
+- **Check:** on a fresh cluster, `make check` passes. Hand-out takes 1.2–1.6 s from a warm pool, including the isolation gate (target < 2 s). Exec takes about 110 ms. The exit code comes back correctly, and the pool refills after destroy.
+
 ## v0.3.0 (4 Dec 2026)
 - **Egress-deny checks** were added to the escape suite. E13 tries public HTTPS by IP, which also covers DNS-over-HTTPS. E14 tries public DNS over UDP, the DNS-tunnelling route, and E15 tries public DNS over TCP. Each control pod must reach the internet.
 - X01 is listed as XFAIL and not counted: an allowlisted host through the egress proxy should be reachable, which can't happen until the week-5 proxy exists.

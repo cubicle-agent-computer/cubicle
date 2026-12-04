@@ -43,5 +43,12 @@ agent-sandbox v1.0.12 already includes the `SandboxTemplate`, `SandboxClaim` and
 - **Finding:** `dmesg` fails for non-root, so the "is it sandboxed?" check now compares the guest kernel (`4.19.0-gvisor`) with the host kernel (`6.2.0`).
 - **The escape suite was checked against a broken sandbox.** With runc, root, capabilities, a token and no policy, 10 of 12 checks fail. E06 (runtime sockets) still passed because no hostPath was mounted, so add a hostPath mutation when the Kata template lands. E12 (IMDS) is skipped locally and only means something on EKS.
 
+## v0.4.0: control API and warm pool
+- **Built on agent-sandbox, not from scratch:** `SandboxTemplate` + `SandboxWarmPool` (3 replicas) + `SandboxClaim`. A claim is Ready in 0.3–0.7 s.
+- **Time to an isolated hand-out is 1.2–1.6 s.** Most of it is the isolation gate: one `kubectl exec` (about 100 ms), plus a 0.5 s connect timeout, because a dropped packet only ever shows up as a timeout. A 2 s probe timeout gave 2.8 s and missed the target.
+- **The template sets `networkPolicyManagement: Unmanaged`,** so the namespace default-deny is the only network policy.
+- **kubectl, not client-go, for v0.** That means no dependency downloads, and an exec costs about 110 ms. Swap it for client-go when per-exec latency starts to matter, before the MCP demo is recorded.
+- **Not yet:** a TTL or idle reaper; state that survives an API restart (sandboxes live in an in-memory map); streaming exec; choosing a template per request.
+
 ## Not covered yet
 Kata on nested-virt EKS and the benchmarks are week 2. The egress-deny checks (E13–E15) landed in v0.3.0. X01, allowlisted access through the proxy, waits for week 5. The Recorder is week 4.
