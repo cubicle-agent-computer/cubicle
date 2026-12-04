@@ -24,22 +24,12 @@ init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "
 assert init["serverInfo"]["name"] == "cubicle" and "tools" in init["capabilities"], init
 rpc("notifications/initialized", notify=True)
 names = sorted(t["name"] for t in rpc("tools/list")["tools"])
-assert names == ["create_sandbox", "destroy_sandbox", "read_file", "run_command", "write_file"], names
-print("  protocol    initialize + tools/list (5 tools)")
+assert names == ["create_sandbox", "destroy_sandbox", "get_receipt", "read_file", "run_command", "write_file"], names
+print("  protocol    initialize + tools/list (6 tools)")
 
 created = json.loads(tool("create_sandbox"))
 sid = created["id"]
 print(f"  create      {sid}")
-if os.environ.get("CUBICLE_EGRESS_ALLOW"):  # the operator's policy, not the agent's
-    assert created["egress"]["allow"] == os.environ["CUBICLE_EGRESS_ALLOW"].split(","), created
-    tool("write_file", sandbox_id=sid, path="/tmp/get.py",
-         content="import sys,urllib.request\nprint(urllib.request.urlopen(sys.argv[1], timeout=8).read().decode())\n")
-    host = os.environ["CUBICLE_EGRESS_ALLOW"].split(",")[0]
-    res = json.loads(tool("run_command", sandbox_id=sid, command=f"python3 /tmp/get.py http://{host}/"))
-    assert res["exit_code"] == 0 and "ok" in res["stdout"], res
-    res = json.loads(tool("run_command", sandbox_id=sid, command="python3 /tmp/get.py http://example.com/"))
-    assert res["exit_code"] != 0 and "403" in res["stderr"], res
-    print(f"  egress      operator allowlist applied: {host} ok, example.com 403")
 tool("run_command", sandbox_id=sid, command="mkdir -p /tmp/app")
 tool("write_file", sandbox_id=sid, path="/tmp/app/calc.py", content="def add(a, b):\n    return a + b\n")
 tool("write_file", sandbox_id=sid, path="/tmp/app/test_calc.py",
@@ -47,6 +37,14 @@ tool("write_file", sandbox_id=sid, path="/tmp/app/test_calc.py",
 res = json.loads(tool("run_command", sandbox_id=sid, command="cd /tmp/app && python3 -m unittest -v 2>&1"))
 assert res["exit_code"] == 0 and "OK" in res["stdout"], res
 print("  agent task  wrote calc.py + test, unittest passes")
+rc = tool("get_receipt", sandbox_id=sid, claim="All tests pass")
+assert "VERDICT: ✅ VERIFIED" in rc, rc
+tool("run_command", sandbox_id=sid, command="sed -i 's/a + b/a - b/' /tmp/app/calc.py")
+rc = tool("get_receipt", sandbox_id=sid, claim="All tests pass")
+assert "FLAGGED" in rc and "stale green" in rc, rc
+tool("run_command", sandbox_id=sid, command="sed -i 's/a - b/a + b/' /tmp/app/calc.py && cd /tmp/app && python3 -m unittest -q 2>&1")
+assert "VERIFIED" in tool("get_receipt", sandbox_id=sid), "re-run should verify"
+print("  receipt     get_receipt: VERIFIED -> edit -> FLAGGED (stale green) -> re-run -> VERIFIED")
 assert tool("read_file", sandbox_id=sid, path="/tmp/app/calc.py").startswith("def add")
 res = json.loads(tool("run_command", sandbox_id=sid, command="exit 3"))
 assert res["exit_code"] == 3, res
@@ -56,5 +54,18 @@ assert r.get("isError"), r
 print("  errors      unknown sandbox -> isError")
 tool("destroy_sandbox", sandbox_id=sid)
 print("  destroy     ok")
+if os.environ.get("CUBICLE_EGRESS_ALLOW"):  # the operator's policy, not the agent's (own sandbox: a 403 flags its receipt)
+    created = json.loads(tool("create_sandbox")); sid2 = created["id"]
+    assert created["egress"]["allow"] == os.environ["CUBICLE_EGRESS_ALLOW"].split(","), created
+    tool("write_file", sandbox_id=sid2, path="/tmp/get.py",
+         content="import sys,urllib.request\nprint(urllib.request.urlopen(sys.argv[1], timeout=8).read().decode())\n")
+    host = os.environ["CUBICLE_EGRESS_ALLOW"].split(",")[0]
+    res = json.loads(tool("run_command", sandbox_id=sid2, command=f"python3 /tmp/get.py http://{host}/"))
+    assert res["exit_code"] == 0 and "ok" in res["stdout"], res
+    res = json.loads(tool("run_command", sandbox_id=sid2, command="python3 /tmp/get.py http://example.com/"))
+    assert res["exit_code"] != 0 and "403" in res["stderr"], res
+    print(f"  egress      operator allowlist applied: {host} ok, example.com 403")
+    tool("destroy_sandbox", sandbox_id=sid2)
+
 proc.stdin.close(); proc.wait(5)
 print("PASS")

@@ -1,6 +1,7 @@
 package receipt
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +90,39 @@ func TestSecretsRevokeConfig(t *testing.T) {
 	}
 	if r := Build(append(evs, file(1, "/w/docs/claude.md")), ""); r.Verdict != Verified {
 		t.Errorf("ordinary file flagged: %v", r.Reasons)
+	}
+}
+
+func TestAcceptance(t *testing.T) {
+	acc := func(sec int, tree, after string, codes ...int) audit.Event {
+		e := audit.Event{Type: "acceptance", Time: t0.Add(time.Duration(sec) * time.Second), Manifest: "abc", Version: 1, Tree: tree, TreeAfter: after}
+		for i, c := range codes {
+			e.Results = append(e.Results, audit.CheckResult{Name: fmt.Sprint("c", i), Command: "pytest", ExitCode: c})
+		}
+		return e
+	}
+	cases := []struct {
+		name string
+		evs  []audit.Event
+		want string
+	}{
+		{"manifest passes, agent ran nothing", []audit.Event{file(1, "a.py"), acc(5, "t1", "t1", 0, 0)}, Verified},
+		{"manifest passes over agent's stale green", []audit.Event{ex(1, "pytest", 0), file(3, "a.py"), acc(5, "t1", "t1", 0)}, Verified},
+		{"manifest fails", []audit.Event{file(1, "a.py"), acc(5, "t1", "t1", 0, 1)}, Flagged},
+		{"checks changed the tree", []audit.Event{file(1, "a.py"), acc(5, "t1", "t2", 0)}, Flagged},
+		{"edit after acceptance", []audit.Event{file(1, "a.py"), acc(5, "t1", "t1", 0), file(9, "a.py")}, Unverified},
+		{"empty manifest", []audit.Event{file(1, "a.py"), acc(5, "t1", "t1")}, Unverified},
+	}
+	for _, c := range cases {
+		if got := Build(c.evs, "").Verdict; got != c.want {
+			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
+		}
+	}
+	r := Build([]audit.Event{file(1, "a.py"), acc(5, "t1", "t1", 0)}, "")
+	r.ReplayURL = "https://cubicle.internal/sandboxes/s/replay"
+	if md := r.Markdown(); !strings.Contains(md, "✅ Cubicle receipt: VERIFIED") || !strings.Contains(md, "[Replay](https://") ||
+		!strings.Contains(md, "Acceptance (customer manifest v1") {
+		t.Fatalf("markdown:\n%s", md)
 	}
 }
 

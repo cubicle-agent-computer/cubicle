@@ -1,0 +1,77 @@
+name: Cubicle receipt
+description: >
+  Verify a signed Cubicle receipt against your pinned key and post it on the pull request,
+  so reviewers see what the agent actually ran before they read the diff.
+inputs:
+  receipt:
+    description: Path to the signed receipt (DSSE envelope JSON, from `accept -o` or `GET /sandboxes/{id}/receipt?format=signed`).
+    required: true
+  public-key:
+    description: Path to the pinned receipt public key (PEM). Keep it in the repo, not fetched at run time.
+    required: true
+  fail-unless-verified:
+    description: Fail this step unless the verdict is VERIFIED.
+    default: "true"
+  comment:
+    description: Post or update a comment on the pull request.
+    default: "true"
+  github-token:
+    description: Token used to comment.
+    default: ${{ github.token }}
+outputs:
+  verdict:
+    description: VERIFIED, UNVERIFIED, FLAGGED, or SIGNATURE_FAILURE
+    value: ${{ steps.verify.outputs.verdict }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ github.action_path }}/../../../api/go.mod
+        cache: false
+    - name: Build verifier
+      shell: bash
+      run: cd "$GITHUB_ACTION_PATH/../../../api" && go build -o "$RUNNER_TEMP/cubicle-receipt" ./cmd/receipt
+    - name: Verify receipt
+      id: verify
+      shell: bash
+      env:
+        RECEIPT: ${{ inputs.receipt }}
+        PUB: ${{ inputs.public-key }}
+      run: |
+        set +e
+        "$RUNNER_TEMP/cubicle-receipt" verify -pub "$PUB" -format markdown "$RECEIPT" > "$RUNNER_TEMP/receipt.md" 2> "$RUNNER_TEMP/receipt.err"
+        rc=$?
+        set -e
+        case $rc in
+          0) verdict=VERIFIED ;;
+          1) verdict=$(grep -oE 'Cubicle receipt: [A-Z]+' "$RUNNER_TEMP/receipt.md" | head -1 | awk '{print $3}') ;;
+          *) verdict=SIGNATURE_FAILURE
+             { echo "### 🔴 Cubicle receipt: signature check failed"; echo; echo '```'; cat "$RUNNER_TEMP/receipt.err"; echo '```';
+               echo; echo "The receipt was not signed by the pinned key, or it was changed after signing. Don't trust it."; } > "$RUNNER_TEMP/receipt.md" ;;
+        esac
+        echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+        cat "$RUNNER_TEMP/receipt.md" >> "$GITHUB_STEP_SUMMARY"
+        echo "Cubicle receipt: $verdict"
+    - name: Comment on the pull request
+      if: inputs.comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+      run: |
+        marker='<!-- cubicle-receipt -->'
+        body="$marker"$'\n'"$(cat "$RUNNER_TEMP/receipt.md")"
+        id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -1)
+        if [ -n "$id" ]; then
+          gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" >/dev/null
+        else
+          gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null
+        fi
+    - name: Gate
+      if: inputs.fail-unless-verified == 'true' && steps.verify.outputs.verdict != 'VERIFIED'
+      shell: bash
+      run: |
+        echo "::error::Cubicle receipt is ${{ steps.verify.outputs.verdict }}, not VERIFIED"
+        exit 1

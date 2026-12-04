@@ -2,6 +2,20 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.10.0 (4 Dec 2026)
+- **Signed receipts:** DSSE envelopes (the in-toto signing format) signed with ECDSA P-384 / SHA-384. The algorithm is also inside the signed payload, so it can't be downgraded (PLAN §4.6: "add the algorithm field now"). `?format=signed`, `GET /receipt-key.pem`, and `receipt sign` / `receipt verify` for offline checks. ML-DSA-65 as a second signature is still to come (no Go standard-library support yet).
+- **Acceptance manifest and runner** (first item of the v6 pilot slice): `POST /sandboxes/{id}/accept` runs the customer's checks as Cubicle (not the agent) on the final tree, records the manifest's SHA-256 and version and the tree digest before and after, and lets the manifest decide the verdict. `cmd/accept` is the customer-side CI runner: it sends the manifest, verifies the signed receipt against a pinned key, and exits 0 only when VERIFIED.
+- **Backdated edits can't hide:** a file change is timed no earlier than the previous snapshot, whatever its mtime says. Before this, `sed ... && touch -d 2020-01-01` after the tests passed gave a false VERIFIED.
+- **Replay v0 in the API:** `GET /sandboxes/{id}/replay`, now also showing network, secrets, revoke and acceptance steps. Receipts link to it when `CUBICLE_PUBLIC_URL` is set. `cmd/replay` uses the same package.
+- **MCP `get_receipt`:** the agent can check its own receipt (and its claim) before it hands work off.
+- **GitHub Action** (`.github/actions/receipt`): verifies a signed receipt against the pinned key, posts it as a PR comment (updated in place) and in the job summary, and fails unless it's VERIFIED. A signature failure is reported as such.
+- **Checks:**
+  - `make unit`: sign and verify (survives pretty-printing; a tampered payload or wrong key is rejected) and 6 acceptance verdict cases.
+  - New `make accept-e2e`: a passing manifest gives a signed VERIFIED receipt that verifies offline, and a tampered copy exits 3. A backdated edit after acceptance gives UNVERIFIED, and a backdated edit after the agent's own tests gives FLAGGED with a false claim (with the clamp disabled, this check fails). A failing manifest gives FLAGGED, exit 1. A check that edits the tree gives FLAGGED. Replay is linked and shows acceptance steps.
+  - `make mcp-e2e`: `get_receipt` goes VERIFIED, then FLAGGED after an unchecked edit, then VERIFIED after a re-run.
+  - `.github/workflows/receipt-action.yml` runs the Action on this PR: VERIFIED is posted, and stale green and a tampered receipt both fail the gate.
+  - `make check` passes.
+
 ## v0.9.0 (4 Dec 2026)
 - **Secret injection:** a sandbox can be granted a named secret for one host. The agent gets a placeholder (`cubicle-secret-NAME`). For granted hosts only, the proxy terminates TLS with a local Cubicle egress CA (sandboxes trust it through a mounted bundle), swaps the placeholder for the real value in headers and the query string, and scrubs the real value from response headers and bodies, even when it straddles reads. Every other host stays an end-to-end tunnel. Plain HTTP never gets a secret. Locally, values come from a Kubernetes Secret, standing in for AWS Secrets Manager.
 - **Revoke:** `POST /sandboxes/{id}/revoke` cuts network and credentials at the proxy (closing live connections), then force-deletes the pod. Both times are recorded as a `revoke` audit event.

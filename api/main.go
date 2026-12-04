@@ -3,22 +3,27 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"log"
 	"math"
 	"net/http"
 	"os"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/DattDixit/cubicle/api/audit"
 	"github.com/DattDixit/cubicle/api/learn"
 	"github.com/DattDixit/cubicle/api/receipt"
+	"github.com/DattDixit/cubicle/api/replay"
 )
 
 type Server struct {
@@ -31,8 +36,11 @@ type Server struct {
 	smu    map[string]*sync.Mutex         // per-sandbox: serialises snapshot diffs
 	ips    map[string]string              // sandbox id -> pod IP (the proxy's identity for it)
 	egress *Egress
-	nmu    sync.Mutex     // serialises network-event pulls
-	netSeq map[string]int // sandbox id -> last proxy event seq recorded
+	nmu    sync.Mutex           // serialises network-event pulls
+	netSeq map[string]int       // sandbox id -> last proxy event seq recorded
+	snapAt map[string]time.Time // sandbox id -> when the last snapshot was taken
+	signer *ecdsa.PrivateKey    // signs receipts
+	public string               // base URL for Replay links in receipts (optional)
 }
 
 func main() {
@@ -54,8 +62,17 @@ func main() {
 	}
 	s := &Server{kube: Kube{Namespace: "cubicle-sandboxes", Pool: "python-pool"}, key: key, rec: rec,
 		pods: map[string]string{}, snap: map[string]map[string]FileInfo{}, smu: map[string]*sync.Mutex{},
-		ips: map[string]string{}, netSeq: map[string]int{},
+		ips: map[string]string{}, netSeq: map[string]int{}, snapAt: map[string]time.Time{},
+		public: os.Getenv("CUBICLE_PUBLIC_URL"),
 		egress: &Egress{URL: os.Getenv("CUBICLE_EGRESS_URL"), Token: os.Getenv("CUBICLE_EGRESS_TOKEN")}}
+	keyPath := os.Getenv("CUBICLE_RECEIPT_KEY")
+	if keyPath == "" {
+		keyPath = ".cache/receipt-key.pem"
+	}
+	if s.signer, err = receipt.LoadOrCreateKey(keyPath); err != nil {
+		log.Fatalf("receipt key: %v", err)
+	}
+	log.Printf("receipt signing key %s (%s, keyid %s)", keyPath, receipt.Alg, receipt.KeyID(&s.signer.PublicKey))
 	log.Printf("audit log dir %s", dir)
 	if s.egress.Enabled() {
 		log.Printf("egress proxy admin %s", s.egress.URL)
@@ -76,6 +93,12 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("POST /sandboxes/{id}/revoke", s.revoke)
 	m.HandleFunc("GET /sandboxes/{id}/receipt", s.receipt)
 	m.HandleFunc("GET /sandboxes/{id}/policy", s.policy)
+	m.HandleFunc("GET /sandboxes/{id}/replay", s.replay)
+	m.HandleFunc("POST /sandboxes/{id}/accept", s.accept)
+	m.HandleFunc("GET /receipt-key.pem", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-pem-file")
+		w.Write(receipt.PublicPEM(&s.signer.PublicKey))
+	})
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	return s.auth(m)
 }
@@ -83,7 +106,7 @@ func (s *Server) routes() http.Handler {
 // auth is a stub: one shared key in a header. SSO comes later.
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/healthz" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-API-Key")), []byte(s.key)) != 1 {
+		if r.URL.Path != "/healthz" && r.URL.Path != "/receipt-key.pem" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-API-Key")), []byte(s.key)) != 1 {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -184,7 +207,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Lock()
-	s.pods[id], s.snap[id], s.smu[id], s.ips[id] = pod, base, &sync.Mutex{}, ip
+	s.pods[id], s.snap[id], s.smu[id], s.ips[id], s.snapAt[id] = pod, base, &sync.Mutex{}, ip, time.Now().UTC()
 	s.mu.Unlock()
 	names, phs := []string{}, map[string]string{}
 	for _, g := range req.Secrets {
@@ -288,6 +311,7 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 	delete(s.snap, id)
 	delete(s.smu, id)
 	delete(s.ips, id)
+	delete(s.snapAt, id)
 	s.mu.Unlock()
 	s.rec.Record(id, audit.Event{Type: "session_end"})
 	w.WriteHeader(http.StatusNoContent)
@@ -305,19 +329,26 @@ func (s *Server) recordFileChanges(id, pod string, execSeq int) {
 	}
 	m.Lock()
 	defer m.Unlock()
+	taken := time.Now().UTC()
 	cur, err := s.kube.Snapshot(context.Background(), pod)
 	if err != nil {
 		log.Printf("snapshot %s: %v", id, err)
 		return
 	}
 	s.mu.Lock()
-	prev := s.snap[id]
-	s.snap[id] = cur
+	prev, prevAt := s.snap[id], s.snapAt[id]
+	s.snap[id], s.snapAt[id] = cur, taken
 	s.mu.Unlock()
 	var evs []audit.Event
+	// A change found now happened after the previous snapshot, whatever its mtime says:
+	// clamping stops an agent from backdating an edit (touch -d) to hide it before a check.
 	at := func(mt float64) time.Time {
 		sec, frac := math.Modf(mt)
-		return time.Unix(int64(sec), int64(frac*1e9)).UTC()
+		t := time.Unix(int64(sec), int64(frac*1e9)).UTC()
+		if t.Before(prevAt) {
+			return prevAt
+		}
+		return t
 	}
 	for p, fi := range cur {
 		old, ok := prev[p]
@@ -370,6 +401,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	delete(s.snap, id)
 	delete(s.smu, id)
 	delete(s.ips, id)
+	delete(s.snapAt, id)
 	s.mu.Unlock()
 	s.rec.Record(id, audit.Event{Type: "revoke", Time: start.UTC(), DurationMs: netMs, RevokeKillMs: killMs, Closed: closed})
 	reply(w, http.StatusOK, map[string]any{"network_cut_ms": netMs, "killed_ms": killMs, "connections_closed": closed})
@@ -404,19 +436,126 @@ func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, learn.Propose(evs))
 }
 
+func (s *Server) build(id, claim string) (receipt.Receipt, []audit.Event, error) {
+	s.recordNetwork(id)
+	evs, err := audit.Read(s.rec.Path(id))
+	if err != nil {
+		return receipt.Receipt{}, nil, err
+	}
+	rc := receipt.Build(evs, claim)
+	if s.public != "" {
+		rc.ReplayURL = s.public + "/sandboxes/" + id + "/replay"
+	}
+	return rc, evs, nil
+}
+
 // receipt works after destroy too: it reads the sandbox's audit log, not the pod.
+// format: json (default), text, markdown, or signed (a DSSE envelope).
 func (s *Server) receipt(w http.ResponseWriter, r *http.Request) {
-	s.recordNetwork(r.PathValue("id"))
-	evs, err := audit.Read(s.rec.Path(r.PathValue("id")))
+	rc, _, err := s.build(r.PathValue("id"), r.URL.Query().Get("claim"))
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
 		return
 	}
-	rc := receipt.Build(evs, r.URL.Query().Get("claim"))
-	if r.URL.Query().Get("format") == "text" {
+	s.sendReceipt(w, r.URL.Query().Get("format"), rc)
+}
+
+func (s *Server) sendReceipt(w http.ResponseWriter, format string, rc receipt.Receipt) {
+	switch format {
+	case "text", "markdown":
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Write([]byte(rc.Text()))
+		if format == "text" {
+			w.Write([]byte(rc.Text()))
+		} else {
+			w.Write([]byte(rc.Markdown()))
+		}
+	case "signed":
+		env, err := receipt.Sign(rc, s.signer)
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err)
+			return
+		}
+		reply(w, http.StatusOK, env)
+	default:
+		reply(w, http.StatusOK, rc)
+	}
+}
+
+func (s *Server) replay(w http.ResponseWriter, r *http.Request) {
+	_, evs, err := s.build(r.PathValue("id"), r.URL.Query().Get("claim"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
 		return
 	}
-	reply(w, http.StatusOK, rc)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	replay.Render(w, evs, r.URL.Query().Get("claim"))
 }
+
+// Manifest is the customer's acceptance manifest: the checks that decide the verdict,
+// run by Cubicle (not the agent) in Workdir against the final tree.
+type Manifest struct {
+	Version int    `json:"version"`
+	Workdir string `json:"workdir"`
+	Checks  []struct {
+		Name string `json:"name"`
+		Run  string `json:"run"`
+	} `json:"checks"`
+}
+
+const treeDigest = `cd "$1" && find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -path '*/.pytest_cache/*' -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1`
+
+func (s *Server) accept(w http.ResponseWriter, r *http.Request) {
+	pod, ok := s.pod(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	var m Manifest
+	if err != nil || json.Unmarshal(raw, &m) != nil || m.Version < 1 || m.Workdir == "" || len(m.Checks) == 0 {
+		reply(w, http.StatusBadRequest, map[string]string{"error": `manifest must be {"version": N, "workdir": "/path", "checks": [{"name", "run"}]}`})
+		return
+	}
+	sum := sha256.Sum256(raw)
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	defer cancel()
+	s.recordFileChanges(id, pod, 0) // anything the agent left unrecorded
+	start := time.Now().UTC()
+	digest := func() string {
+		res, err := s.kube.run(ctx, nil, "exec", pod, "--", "sh", "-c", treeDigest, "_", m.Workdir)
+		if err != nil || res.ExitCode != 0 {
+			return "unavailable"
+		}
+		return strings.TrimSpace(res.Stdout)
+	}
+	tree := digest()
+	var results []audit.CheckResult
+	for _, c := range m.Checks {
+		cmd := "cd " + shellQuote(m.Workdir) + " && " + c.Run
+		t0 := time.Now().UTC()
+		res, err := s.kube.Exec(ctx, pod, cmd)
+		code := res.ExitCode
+		if err != nil {
+			code = -1
+		}
+		evs, _ := s.rec.Record(id, audit.Event{Type: "exec", Actor: "cubicle", Name: c.Name, Time: t0, Command: cmd,
+			ExitCode: &code, DurationMs: res.Millis, StdoutBytes: len(res.Stdout), StderrBytes: len(res.Stderr)})
+		seq := 0
+		if len(evs) == 1 {
+			seq = evs[0].Seq
+		}
+		s.recordFileChanges(id, pod, seq)
+		results = append(results, audit.CheckResult{Name: c.Name, Command: c.Run, ExitCode: code})
+	}
+	s.recordNetwork(id)
+	s.rec.Record(id, audit.Event{Type: "acceptance", Time: start, Manifest: hex.EncodeToString(sum[:]), Version: m.Version,
+		Tree: tree, TreeAfter: digest(), Results: results})
+	rc, _, err := s.build(id, r.URL.Query().Get("claim"))
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.sendReceipt(w, r.URL.Query().Get("format"), rc)
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

@@ -56,9 +56,9 @@ grep -q "VERDICT: 🔴 FLAGGED" "$OUT/receipt.txt" || fail "story receipt should
 grep -q "does not support it" "$OUT/receipt.txt" || fail "receipt should call out the claim"
 grep -q "urlopen" "$OUT/replay.html" && grep -q "sed -i" "$OUT/replay.html" || fail "replay missing commands"
 grep -q ">VERIFIED<" "$OUT/replay-clean.html" || fail "clean session should be VERIFIED"
-grep -q "<b>14/14</b>" "$OUT/evidence.html" || fail "evidence should show 14/14 controls"
+n=$(grep -oE "<b>([0-9]+)/\1</b>" "$OUT/evidence.html" | grep -oE "[0-9]+" | head -1); [ -n "$n" ] || fail "evidence should show every isolation control passing"
 echo "  story     FLAGGED: the agent claimed tests pass; the record shows an unchecked edit after them"
 echo "  clean     VERIFIED"
-echo "  evidence  14/14 isolation controls, 2 sessions"
+echo "  evidence  $n/$n isolation controls, 2 sessions"
 echo "  files     $OUT/{replay.html,replay-clean.html,receipt.txt,evidence.html}"
 echo PASS

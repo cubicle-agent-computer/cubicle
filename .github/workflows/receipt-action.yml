@@ -1,0 +1,40 @@
+# Tests the receipt Action on every PR: a signed VERIFIED fixture passes and is posted as a
+# comment; a stale-green fixture and a tampered receipt both fail the gate.
+name: receipt-action
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  receipt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: api/go.mod, cache: false}
+      - name: Sign fixtures with a throwaway key
+        run: |
+          cd api
+          go run ./cmd/receipt sign -key "$RUNNER_TEMP/k.pem" ../testdata/receipts/verified.jsonl > "$RUNNER_TEMP/verified.json"
+          go run ./cmd/receipt sign -key "$RUNNER_TEMP/k.pem" ../testdata/receipts/stale-green.jsonl > "$RUNNER_TEMP/stale.json"
+          openssl pkey -in "$RUNNER_TEMP/k.pem" -pubout -out "$RUNNER_TEMP/pub.pem"
+          sed 's/"payload":"ey/"payload":"ez/' "$RUNNER_TEMP/verified.json" > "$RUNNER_TEMP/tampered.json"
+      - name: VERIFIED receipt passes and is posted
+        id: ok
+        uses: ./.github/actions/receipt
+        with: {receipt: "${{ runner.temp }}/verified.json", public-key: "${{ runner.temp }}/pub.pem"}
+      - name: Stale green fails the gate
+        id: stale
+        continue-on-error: true
+        uses: ./.github/actions/receipt
+        with: {receipt: "${{ runner.temp }}/stale.json", public-key: "${{ runner.temp }}/pub.pem", comment: "false"}
+      - name: Tampered receipt fails the signature check
+        id: tampered
+        continue-on-error: true
+        uses: ./.github/actions/receipt
+        with: {receipt: "${{ runner.temp }}/tampered.json", public-key: "${{ runner.temp }}/pub.pem", comment: "false"}
+      - name: Assert outcomes
+        run: |
+          test "${{ steps.ok.outputs.verdict }}" = VERIFIED
+          test "${{ steps.stale.outcome }}" = failure && test "${{ steps.stale.outputs.verdict }}" = UNVERIFIED
+          test "${{ steps.tampered.outcome }}" = failure && test "${{ steps.tampered.outputs.verdict }}" = SIGNATURE_FAILURE

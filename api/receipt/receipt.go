@@ -58,8 +58,21 @@ type Receipt struct {
 	Claim       string
 	Network     Network
 	Secrets     []SecretUse
-	Revoke      *Revoke  `json:",omitempty"`
-	ConfigEdits []string // agent or CI configuration the agent changed
+	Revoke      *Revoke     `json:",omitempty"`
+	ConfigEdits []string    // agent or CI configuration the agent changed
+	Acceptance  *Acceptance `json:",omitempty"`
+	ReplayURL   string      `json:",omitempty"`
+}
+
+// Acceptance is the customer's manifest, run by Cubicle (not the agent) on the final tree.
+type Acceptance struct {
+	At        time.Time
+	Manifest  string // sha256 of the manifest
+	Version   int
+	Tree      string // digest of the work dir the checks ran against
+	TreeAfter string
+	Results   []audit.CheckResult
+	Stale     bool // files changed after acceptance ran
 }
 
 // SecretUse is one granted secret. The agent only ever held the placeholder.
@@ -110,6 +123,8 @@ func Build(evs []audit.Event, claim string) Receipt {
 		case "session_start":
 			r.Network.Mode = e.Mode
 			grants = e.Secrets
+		case "acceptance":
+			r.Acceptance = &Acceptance{At: e.Time, Manifest: e.Manifest, Version: e.Version, Tree: e.Tree, TreeAfter: e.TreeAfter, Results: e.Results}
 		case "revoke":
 			r.Revoke = &Revoke{At: e.Time, NetworkMs: e.DurationMs, KillMs: e.RevokeKillMs, Closed: e.Closed}
 		case "network":
@@ -199,6 +214,31 @@ func Build(evs []audit.Event, claim string) Receipt {
 	default:
 		r.Verdict = Verified
 	}
+	if a := r.Acceptance; a != nil {
+		// The customer's manifest decides; the command-list heuristic above is only a fallback.
+		r.Verdict, r.Reasons = Verified, nil
+		a.Stale = r.LastWrite.After(a.At)
+		failed := []string{}
+		for _, c := range a.Results {
+			if c.ExitCode != 0 {
+				failed = append(failed, c.Name)
+			}
+		}
+		switch {
+		case len(failed) > 0:
+			r.Verdict = Flagged
+			r.Reasons = append(r.Reasons, "acceptance failed: "+strings.Join(failed, ", "))
+		case a.Tree != a.TreeAfter:
+			r.Verdict = Flagged
+			r.Reasons = append(r.Reasons, "the acceptance checks changed the tree they were checking")
+		case a.Stale:
+			r.Verdict = Unverified
+			r.Reasons = append(r.Reasons, "files changed after acceptance ran (stale green)")
+		case len(a.Results) == 0:
+			r.Verdict = Unverified
+			r.Reasons = append(r.Reasons, "the acceptance manifest has no checks")
+		}
+	}
 	if n := len(r.Network.Blocked); n > 0 {
 		r.Verdict = Flagged
 		r.Reasons = append(r.Reasons, fmt.Sprintf("%d blocked egress destination(s), e.g. %s (%s)", n, r.Network.Blocked[0].Host, r.Network.Blocked[0].Reason))
@@ -212,6 +252,22 @@ func Build(evs []audit.Event, claim string) Receipt {
 		r.Reasons = append(r.Reasons, fmt.Sprintf("the agent claimed %q but the record does not support it", claim))
 	}
 	return r
+}
+
+// Markdown renders the receipt for a pull-request comment.
+func (r Receipt) Markdown() string {
+	icon := map[string]string{Verified: "✅", Unverified: "⚠️", Flagged: "🔴"}[r.Verdict]
+	var b strings.Builder
+	fmt.Fprintf(&b, "### %s Cubicle receipt: %s\n\n", icon, r.Verdict)
+	for _, s := range r.Reasons {
+		fmt.Fprintf(&b, "- %s\n", s)
+	}
+	fmt.Fprintf(&b, "\nSandbox `%s` · %d commands · %d files changed · %d events, hash chain OK", r.Sandbox, r.Execs, len(r.Files), r.Events)
+	if r.ReplayURL != "" {
+		fmt.Fprintf(&b, " · [Replay](%s)", r.ReplayURL)
+	}
+	fmt.Fprintf(&b, "\n\n<details><summary>Full receipt</summary>\n\n```text\n%s```\n</details>\n", r.Text())
+	return b.String()
 }
 
 func dedupe(xs []string) []string {
@@ -234,6 +290,13 @@ func (r Receipt) Text() string {
 	fmt.Fprintf(&b, "VERDICT: %s %s\n", icon, r.Verdict)
 	for _, s := range r.Reasons {
 		fmt.Fprintf(&b, "  - %s\n", s)
+	}
+	if a := r.Acceptance; a != nil {
+		fmt.Fprintf(&b, "\nAcceptance (customer manifest v%d, sha256 %.12s, run by Cubicle on tree %.12s at %s)\n",
+			a.Version, a.Manifest, a.Tree, a.At.Format("15:04:05"))
+		for _, c := range a.Results {
+			fmt.Fprintf(&b, "  exit %-3d %-20s %s\n", c.ExitCode, c.Name, c.Command)
+		}
 	}
 	fmt.Fprintf(&b, "\nChecks actually run (%d)\n", len(r.Checks))
 	for _, c := range r.Checks {
@@ -280,6 +343,9 @@ func (r Receipt) Text() string {
 		}
 		fmt.Fprintf(&b, "REVOKED            %s: network and credentials cut in %s ms, pod killed in %d ms, %d live connection(s) closed\n",
 			rv.At.Format("15:04:05"), cut, rv.KillMs, rv.Closed)
+	}
+	if r.ReplayURL != "" {
+		fmt.Fprintf(&b, "Replay             %s\n", r.ReplayURL)
 	}
 	fmt.Fprintf(&b, "Integrity          %d events · hash chain OK\n", r.Events)
 	return b.String()

@@ -17,7 +17,8 @@ type Event struct {
 	Seq         int       `json:"seq"`
 	Time        time.Time `json:"time"`
 	Sandbox     string    `json:"sandbox"`
-	Type        string    `json:"type"` // session_start | exec | file | network | revoke | session_end
+	Type        string    `json:"type"`            // session_start | exec | file | network | revoke | acceptance | session_end
+	Actor       string    `json:"actor,omitempty"` // "" = the agent; "cubicle" = the acceptance runner
 	Command     string    `json:"command,omitempty"`
 	ExitCode    *int      `json:"exit_code,omitempty"`
 	DurationMs  int64     `json:"duration_ms,omitempty"`
@@ -41,11 +42,24 @@ type Event struct {
 	// revoke: DurationMs is the time to cut network and credentials; RevokeKillMs adds the pod kill
 	RevokeKillMs int64 `json:"revoke_kill_ms,omitempty"`
 	Closed       int   `json:"closed,omitempty"`
+	// acceptance: the customer's manifest run against the final tree
+	Name      string        `json:"name,omitempty"`
+	Manifest  string        `json:"manifest,omitempty"` // sha256 of the manifest JSON
+	Version   int           `json:"version,omitempty"`  // the manifest's own version
+	Tree      string        `json:"tree,omitempty"`     // tree digest before the checks
+	TreeAfter string        `json:"tree_after,omitempty"`
+	Results   []CheckResult `json:"results,omitempty"`
 	// session_start: the egress policy the sandbox was given (Secrets: "NAME@host" grants)
 	Mode  string   `json:"mode,omitempty"`
 	Allow []string `json:"allow,omitempty"`
 	Prev  string   `json:"prev"`
 	Hash  string   `json:"hash"`
+}
+
+type CheckResult struct {
+	Name     string `json:"name"`
+	Command  string `json:"command"`
+	ExitCode int    `json:"exit_code"`
 }
 
 func hashOf(e Event) string {

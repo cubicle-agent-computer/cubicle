@@ -1,5 +1,5 @@
 // Command mcp is the Cubicle MCP server (stdio). It exposes the control API as five tools
-// so an agent such as Claude Code can get its own sandboxed computer.
+// so an agent such as Claude Code can get its own sandboxed computer and check its own receipt.
 // Env: CUBICLE_URL (default http://127.0.0.1:8787), CUBICLE_API_KEY.
 // The operator, not the agent, sets the sandbox's egress policy and secrets:
 // CUBICLE_EGRESS_ALLOW="pypi.org,*.github.com", CUBICLE_EGRESS_MODE=enforce|learn,
@@ -55,6 +55,7 @@ var tools = []map[string]any{
 	{"name": "run_command", "description": "Run a shell command in a sandbox. Returns stdout, stderr and exit code.", "inputSchema": schema(map[string]any{"sandbox_id": str, "command": str, "timeout_s": map[string]any{"type": "integer"}}, "sandbox_id", "command")},
 	{"name": "write_file", "description": "Write a text file in a sandbox.", "inputSchema": schema(map[string]any{"sandbox_id": str, "path": str, "content": str}, "sandbox_id", "path", "content")},
 	{"name": "read_file", "description": "Read a text file from a sandbox.", "inputSchema": schema(map[string]any{"sandbox_id": str, "path": str}, "sandbox_id", "path")},
+	{"name": "get_receipt", "description": "Get the receipt for a sandbox: what was actually run and changed, built from the sandbox's own recording. Use it before you report that work is done: if the verdict is not VERIFIED (for example, tests passed but files changed afterwards), re-run the checks. Pass your summary as claim to have it checked against the record.", "inputSchema": schema(map[string]any{"sandbox_id": str, "claim": str}, "sandbox_id")},
 	{"name": "destroy_sandbox", "description": "Destroy a sandbox and everything in it.", "inputSchema": schema(map[string]any{"sandbox_id": str}, "sandbox_id")},
 }
 
@@ -140,6 +141,8 @@ func call(name string, a map[string]any) (string, error) {
 		return "written " + s(a, "path"), nil
 	case "read_file":
 		return api("GET", "/sandboxes/"+id+"/files?path="+url.QueryEscape(s(a, "path")), nil, 200)
+	case "get_receipt":
+		return api("GET", "/sandboxes/"+id+"/receipt?format=text&claim="+url.QueryEscape(s(a, "claim")), nil, 200)
 	case "destroy_sandbox":
 		if _, err := api("DELETE", "/sandboxes/"+id, nil, 204); err != nil {
 			return "", err

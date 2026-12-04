@@ -16,15 +16,21 @@ make mcp-e2e # MCP server over stdio: protocol, all 5 tools, an agent-style writ
 make receipt-e2e # recorder + receipts: stale green, false claims, completeness, hash chain
 make egress-e2e  # egress proxy: allowlist, CONNECT, private-address refusal, Learning mode, receipt network section
 make secrets-e2e # secret injection (placeholder in, real value out, scrubbed on the way back) and Revoke
+make accept-e2e  # acceptance manifest run by Cubicle, signed receipts, backdated-edit detection, Replay
 make egress  # rebuild and redeploy the egress proxy on a live cluster
 make demo    # interview prototypes from a real recorded session: .cache/demo/{replay.html,receipt.txt,evidence.html}
-make check   # unit + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e + secrets-e2e (required before every release)
+make check   # unit + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e + secrets-e2e + accept-e2e (required before every release)
 ```
 
 ## Recorder and receipts
 The API writes a hash-chained JSONL audit log per sandbox to `CUBICLE_AUDIT_DIR` (default `.cache/audit`, S3 later). Each log records every command, plus every file change, found by diffing the guest filesystem after each command, so edits made by scripts are caught too.
 - `GET /sandboxes/{id}/receipt?claim=...&format=text` returns the receipt. It still works after the sandbox is destroyed.
 - `go run ./api/cmd/receipt [-claim TEXT] log.jsonl` exits 0 for Verified, 1 otherwise, and 3 if the log was tampered with.
+- **Signed receipts:** `?format=signed` returns a DSSE envelope signed with ECDSA P-384 (key at `CUBICLE_RECEIPT_KEY`, public half at `GET /receipt-key.pem`). `receipt verify -pub key.pem receipt.json` checks it offline; `receipt sign -key k.pem log.jsonl` signs a log.
+- **Acceptance manifest:** the customer, not the agent, says what "done" means. `POST /sandboxes/{id}/accept` with `{"version": 1, "workdir": "/repo", "checks": [{"name": "tests", "run": "pytest -q"}]}` runs each check as Cubicle on the final tree, records the tree digest before and after, and the manifest decides the verdict: FLAGGED if a check fails or changes the tree, UNVERIFIED if files change afterwards. `go run ./api/cmd/accept -sandbox ID -manifest .cubicle.json -pub pinned.pem` does this from CI and verifies the signature. The manifest is JSON, which is also valid YAML.
+- **Replay:** `GET /sandboxes/{id}/replay` is the session timeline (commands, checks, files, network, secrets, revoke, acceptance). Receipts link to it when `CUBICLE_PUBLIC_URL` is set.
+- **On pull requests:** `.github/actions/receipt` verifies a signed receipt against your pinned key, posts it as a PR comment (updated in place), and fails the check unless it's VERIFIED. `.github/workflows/receipt-action.yml` shows how and tests it.
+- File changes are timed by the file's mtime, but never earlier than the previous snapshot, so an agent can't hide an edit by backdating it (`touch -d`).
 
 The verdicts: **Verified** means a check ran after the last edit and passed. **Unverified** means no check ran, or the checks are "stale green" (files changed after the last check). **Flagged** means a check failed on the final code, or the agent's claim contradicts the record.
 
@@ -43,7 +49,7 @@ Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies
 - **MCP:** the operator sets the policy in the MCP server's environment (`CUBICLE_EGRESS_ALLOW`, `CUBICLE_EGRESS_MODE`, `CUBICLE_SECRETS="GH_TOKEN@api.github.com"`). The agent can't change it.
 
 ## MCP server
-`mcp/` is a stdio MCP server with tools `create_sandbox`, `run_command`, `write_file`, `read_file` and `destroy_sandbox`. It calls the control API (`CUBICLE_URL`, `CUBICLE_API_KEY`). To use it with Claude Code, see [docs/demo.md](docs/demo.md).
+`mcp/` is a stdio MCP server with tools `create_sandbox`, `run_command`, `write_file`, `read_file`, `get_receipt` and `destroy_sandbox`. `get_receipt` lets the agent check its own work before it reports done. It calls the control API (`CUBICLE_URL`, `CUBICLE_API_KEY`). To use it with Claude Code, see [docs/demo.md](docs/demo.md).
 
 ## Control API v0
 `CUBICLE_API_KEY=... go run ./api` serves on `127.0.0.1:8787`. Every request needs the `X-API-Key` header.
@@ -56,7 +62,10 @@ Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies
 | GET | `/sandboxes/{id}/files?path=` | — | raw bytes |
 | DELETE | `/sandboxes/{id}` | — | 204 (the proxy policy is revoked first) |
 | POST | `/sandboxes/{id}/revoke` | — | `{network_cut_ms, killed_ms, connections_closed}` |
-| GET | `/sandboxes/{id}/receipt` | `claim=`, `format=text` | the receipt |
+| GET | `/sandboxes/{id}/receipt` | `claim=`, `format=json\|text\|markdown\|signed` | the receipt |
+| POST | `/sandboxes/{id}/accept` | acceptance manifest; `format=` as above | the receipt after Cubicle runs the manifest |
+| GET | `/sandboxes/{id}/replay` | `claim=` | Replay (HTML) |
+| GET | `/receipt-key.pem` | — (no key needed) | receipt public key |
 | GET | `/sandboxes/{id}/policy` | — | Learning mode: proposed allowlist |
 
 ```text
