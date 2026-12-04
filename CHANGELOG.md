@@ -2,6 +2,12 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.5.0 (4 Dec 2026)
+- **MCP server** (`mcp/`, Go with no dependencies): implements JSON-RPC over stdio (initialize, ping, tools/list, tools/call) and offers 5 tools that call the control API. Tool failures come back as `isError` results, as the MCP spec requires.
+- `make mcp-e2e` (`scripts/mcp_e2e.py`) drives the server as an MCP client would. The agent-style task writes a module and a test, runs unittest and checks that it passes. `make check` now includes it.
+- `docs/demo.md` explains how to wire it into Claude Code for the demo recording.
+- **Check:** `make mcp-e2e` passes: the protocol handshake, all 5 tools, exit codes, and an error on an unknown sandbox. The live Claude Code demo hasn't been run yet (Datt records it).
+
 ## v0.4.0 (4 Dec 2026)
 - **Control API v0** (`api/`, Go with no dependencies): create, exec, write and read files, destroy, behind an API-key header. It uses `kubectl` through a small `Kube` type, so client-go can replace it without changing the API.
 - **Warm pool:** an agent-sandbox `SandboxTemplate` ("python", hardened) plus a `SandboxWarmPool` of 3 (`infra/local/sandbox-pool.yaml`). `create` takes a sandbox from the pool with a `SandboxClaim`.

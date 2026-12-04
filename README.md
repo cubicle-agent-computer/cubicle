@@ -12,8 +12,12 @@ make up      # fresh kind cluster + gVisor RuntimeClass "sandbox-local" + agent-
 make smoke   # create a hardened sandbox, prove it's sandboxed and isolated, exec, write/read a file, delete
 make escape  # escape suite: 15 checks (host, cluster and public internet) from inside a sandbox, each with a control pod that must succeed
 make api-e2e # control API end to end: auth, warm create < 2 s, isolation at hand-out, exec, files, destroy
-make check   # smoke + escape + api-e2e (required before every release)
+make mcp-e2e # MCP server over stdio: protocol, all 5 tools, an agent-style write/test task
+make check   # smoke + escape + api-e2e + mcp-e2e (required before every release)
 ```
+
+## MCP server
+`mcp/` is a stdio MCP server with tools `create_sandbox`, `run_command`, `write_file`, `read_file` and `destroy_sandbox`. It calls the control API (`CUBICLE_URL`, `CUBICLE_API_KEY`). To use it with Claude Code, see [docs/demo.md](docs/demo.md).
 
 ## Control API v0
 `CUBICLE_API_KEY=... go run ./api` serves on `127.0.0.1:8787`. Every request needs the `X-API-Key` header.

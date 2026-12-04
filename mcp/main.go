@@ -1,0 +1,160 @@
+// Command mcp is the Cubicle MCP server (stdio). It exposes the control API as five tools
+// so an agent such as Claude Code can get its own sandboxed computer.
+// Env: CUBICLE_URL (default http://127.0.0.1:8787), CUBICLE_API_KEY.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"time"
+)
+
+type rpcReq struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcErr struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+var (
+	base   = envOr("CUBICLE_URL", "http://127.0.0.1:8787")
+	key    = os.Getenv("CUBICLE_API_KEY")
+	client = &http.Client{Timeout: 11 * time.Minute}
+)
+
+func envOr(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+func schema(props map[string]any, req ...string) map[string]any {
+	return map[string]any{"type": "object", "properties": props, "required": req}
+}
+
+var str = map[string]any{"type": "string"}
+
+var tools = []map[string]any{
+	{"name": "create_sandbox", "description": "Create an isolated sandbox computer (gVisor, no network, non-root). Returns its id.", "inputSchema": schema(map[string]any{})},
+	{"name": "run_command", "description": "Run a shell command in a sandbox. Returns stdout, stderr and exit code.", "inputSchema": schema(map[string]any{"sandbox_id": str, "command": str, "timeout_s": map[string]any{"type": "integer"}}, "sandbox_id", "command")},
+	{"name": "write_file", "description": "Write a text file in a sandbox.", "inputSchema": schema(map[string]any{"sandbox_id": str, "path": str, "content": str}, "sandbox_id", "path", "content")},
+	{"name": "read_file", "description": "Read a text file from a sandbox.", "inputSchema": schema(map[string]any{"sandbox_id": str, "path": str}, "sandbox_id", "path")},
+	{"name": "destroy_sandbox", "description": "Destroy a sandbox and everything in it.", "inputSchema": schema(map[string]any{"sandbox_id": str}, "sandbox_id")},
+}
+
+func main() {
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(make([]byte, 1<<20), 64<<20)
+	out := json.NewEncoder(os.Stdout)
+	for in.Scan() {
+		var req rpcReq
+		if err := json.Unmarshal(in.Bytes(), &req); err != nil {
+			out.Encode(map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcErr{-32700, "parse error"}})
+			continue
+		}
+		if req.ID == nil { // notification, e.g. notifications/initialized
+			continue
+		}
+		result, rerr := handle(req)
+		resp := map[string]any{"jsonrpc": "2.0", "id": req.ID}
+		if rerr != nil {
+			resp["error"] = rerr
+		} else {
+			resp["result"] = result
+		}
+		out.Encode(resp)
+	}
+}
+
+func handle(req rpcReq) (any, *rpcErr) {
+	switch req.Method {
+	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		json.Unmarshal(req.Params, &p)
+		if p.ProtocolVersion == "" {
+			p.ProtocolVersion = "2025-06-18"
+		}
+		return map[string]any{
+			"protocolVersion": p.ProtocolVersion,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]any{"name": "cubicle", "version": "0.5.0"},
+		}, nil
+	case "ping":
+		return map[string]any{}, nil
+	case "tools/list":
+		return map[string]any{"tools": tools}, nil
+	case "tools/call":
+		var p struct {
+			Name string         `json:"name"`
+			Args map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, &rpcErr{-32602, "invalid params"}
+		}
+		text, err := call(p.Name, p.Args)
+		if err != nil {
+			return map[string]any{"content": []any{map[string]any{"type": "text", "text": err.Error()}}, "isError": true}, nil
+		}
+		return map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}, nil
+	}
+	return nil, &rpcErr{-32601, "method not found: " + req.Method}
+}
+
+func s(args map[string]any, k string) string { v, _ := args[k].(string); return v }
+
+func call(name string, a map[string]any) (string, error) {
+	id := url.PathEscape(s(a, "sandbox_id"))
+	switch name {
+	case "create_sandbox":
+		return api("POST", "/sandboxes", nil, 201)
+	case "run_command":
+		body := map[string]any{"cmd": s(a, "command")}
+		if t, ok := a["timeout_s"].(float64); ok {
+			body["timeout_s"] = int(t)
+		}
+		b, _ := json.Marshal(body)
+		return api("POST", "/sandboxes/"+id+"/exec", b, 200)
+	case "write_file":
+		if _, err := api("PUT", "/sandboxes/"+id+"/files?path="+url.QueryEscape(s(a, "path")), []byte(s(a, "content")), 204); err != nil {
+			return "", err
+		}
+		return "written " + s(a, "path"), nil
+	case "read_file":
+		return api("GET", "/sandboxes/"+id+"/files?path="+url.QueryEscape(s(a, "path")), nil, 200)
+	case "destroy_sandbox":
+		if _, err := api("DELETE", "/sandboxes/"+id, nil, 204); err != nil {
+			return "", err
+		}
+		return "destroyed " + s(a, "sandbox_id"), nil
+	}
+	return "", fmt.Errorf("unknown tool %q", name)
+}
+
+func api(method, path string, body []byte, want int) (string, error) {
+	req, _ := http.NewRequest(method, base+path, bytes.NewReader(body))
+	req.Header.Set("X-API-Key", key)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("cubicle api: %w", err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != want {
+		return "", fmt.Errorf("cubicle api %s %s: %d %s", method, path, resp.StatusCode, b)
+	}
+	return string(b), nil
+}

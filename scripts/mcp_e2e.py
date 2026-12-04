@@ -1,0 +1,49 @@
+"""Drive the Cubicle MCP server over stdio the way an MCP client does, and check every tool."""
+import json, subprocess, sys
+
+proc = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+n = 0
+def rpc(method, params=None, notify=False):
+    global n
+    msg = {"jsonrpc": "2.0", "method": method, **({"params": params} if params is not None else {})}
+    if not notify:
+        n += 1; msg["id"] = n
+    proc.stdin.write(json.dumps(msg) + "\n"); proc.stdin.flush()
+    if notify: return None
+    resp = json.loads(proc.stdout.readline())
+    assert resp.get("id") == n, resp
+    if "error" in resp: raise SystemExit(f"FAIL {method}: {resp['error']}")
+    return resp["result"]
+def tool(name, **args):
+    r = rpc("tools/call", {"name": name, "arguments": args})
+    text = r["content"][0]["text"]
+    if r.get("isError"): raise SystemExit(f"FAIL {name}: {text}")
+    return text
+
+init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "0"}})
+assert init["serverInfo"]["name"] == "cubicle" and "tools" in init["capabilities"], init
+rpc("notifications/initialized", notify=True)
+names = sorted(t["name"] for t in rpc("tools/list")["tools"])
+assert names == ["create_sandbox", "destroy_sandbox", "read_file", "run_command", "write_file"], names
+print("  protocol    initialize + tools/list (5 tools)")
+
+sid = json.loads(tool("create_sandbox"))["id"]
+print(f"  create      {sid}")
+tool("run_command", sandbox_id=sid, command="mkdir -p /tmp/app")
+tool("write_file", sandbox_id=sid, path="/tmp/app/calc.py", content="def add(a, b):\n    return a + b\n")
+tool("write_file", sandbox_id=sid, path="/tmp/app/test_calc.py",
+     content="import unittest\nfrom calc import add\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 2), 4)\nif __name__ == '__main__':\n    unittest.main()\n")
+res = json.loads(tool("run_command", sandbox_id=sid, command="cd /tmp/app && python3 -m unittest -v 2>&1"))
+assert res["exit_code"] == 0 and "OK" in res["stdout"], res
+print("  agent task  wrote calc.py + test, unittest passes")
+assert tool("read_file", sandbox_id=sid, path="/tmp/app/calc.py").startswith("def add")
+res = json.loads(tool("run_command", sandbox_id=sid, command="exit 3"))
+assert res["exit_code"] == 3, res
+print("  tools       read_file ok, exit code returned")
+r = rpc("tools/call", {"name": "run_command", "arguments": {"sandbox_id": "sbx-nope", "command": "true"}})
+assert r.get("isError"), r
+print("  errors      unknown sandbox -> isError")
+tool("destroy_sandbox", sandbox_id=sid)
+print("  destroy     ok")
+proc.stdin.close(); proc.wait(5)
+print("PASS")
