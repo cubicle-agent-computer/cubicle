@@ -15,9 +15,10 @@ make api-e2e # control API end to end: auth, warm create < 2 s, isolation at han
 make mcp-e2e # MCP server over stdio: protocol, all 5 tools, an agent-style write/test task
 make receipt-e2e # recorder + receipts: stale green, false claims, completeness, hash chain
 make egress-e2e  # egress proxy: allowlist, CONNECT, private-address refusal, Learning mode, receipt network section
+make secrets-e2e # secret injection (placeholder in, real value out, scrubbed on the way back) and Revoke
 make egress  # rebuild and redeploy the egress proxy on a live cluster
 make demo    # interview prototypes from a real recorded session: .cache/demo/{replay.html,receipt.txt,evidence.html}
-make check   # unit + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e (required before every release)
+make check   # unit + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e + secrets-e2e (required before every release)
 ```
 
 ## Recorder and receipts
@@ -33,7 +34,13 @@ Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies
 - Private, loopback, link-local (cloud metadata) and reserved addresses are refused **even if allowlisted**. The proxy resolves DNS itself and dials the address it checked.
 - Every attempt, allowed or blocked, becomes a `network` event in the sandbox's audit log. A blocked attempt makes the receipt FLAGGED.
 - **Learning mode** (`"mode": "learn"`) lets public traffic through, records it, and `GET /sandboxes/{id}/policy` (or `go run ./api/cmd/policy logs/*.jsonl` across runs) proposes an allowlist for a person to approve.
-- HTTPS is tunnelled end to end (CONNECT): the proxy sees host, port and byte counts, not content.
+- HTTPS is tunnelled end to end (CONNECT): the proxy sees host, port and byte counts, not content. The exception is a host with a secret grant (below).
+
+## Secrets and Revoke
+- **Secrets:** `POST /sandboxes` with `"secrets": [{"name": "GH_TOKEN", "host": "api.github.com"}]` returns a placeholder (`cubicle-secret-GH_TOKEN`). The agent puts the placeholder where the secret goes (a header or query string). For that host only, the proxy terminates TLS with the Cubicle egress CA, swaps in the real value, and scrubs the real value out of the response, so an echoing server can't hand it back. The real value never enters the sandbox. Plain HTTP never gets a secret. Locally, values come from a Kubernetes Secret (`egress-secrets`), standing in for AWS Secrets Manager.
+- **Revoke:** `POST /sandboxes/{id}/revoke` cuts the sandbox's network and credentials at the proxy (live connections closed), then force-deletes the pod. The times are returned and recorded; the receipt shows a REVOKED line.
+- The receipt lists each granted secret and how often it was used, the TLS key exchange on intercepted connections (hybrid post-quantum `X25519MLKEM768` by default), and **flags edits to agent or CI configuration** (`.claude/`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.github/workflows/` and similar).
+- **MCP:** the operator sets the policy in the MCP server's environment (`CUBICLE_EGRESS_ALLOW`, `CUBICLE_EGRESS_MODE`, `CUBICLE_SECRETS="GH_TOKEN@api.github.com"`). The agent can't change it.
 
 ## MCP server
 `mcp/` is a stdio MCP server with tools `create_sandbox`, `run_command`, `write_file`, `read_file` and `destroy_sandbox`. It calls the control API (`CUBICLE_URL`, `CUBICLE_API_KEY`). To use it with Claude Code, see [docs/demo.md](docs/demo.md).
@@ -43,11 +50,12 @@ Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| POST | `/sandboxes` | optional `{"allow": [...], "mode": "enforce\|learn"}` | `{id, claim_ms, ready_ms, egress}`, sent only once the network deny is confirmed from inside |
+| POST | `/sandboxes` | optional `{"allow": [...], "mode": "enforce\|learn", "secrets": [{name, host}]}` | `{id, claim_ms, ready_ms, egress, secrets}`, sent only once the network deny is confirmed from inside |
 | POST | `/sandboxes/{id}/exec` | `{"cmd": "...", "timeout_s": 60}` | `{stdout, stderr, exit_code, duration_ms}` |
 | PUT | `/sandboxes/{id}/files?path=` | raw bytes | 204 |
 | GET | `/sandboxes/{id}/files?path=` | — | raw bytes |
 | DELETE | `/sandboxes/{id}` | — | 204 (the proxy policy is revoked first) |
+| POST | `/sandboxes/{id}/revoke` | — | `{network_cut_ms, killed_ms, connections_closed}` |
 | GET | `/sandboxes/{id}/receipt` | `claim=`, `format=text` | the receipt |
 | GET | `/sandboxes/{id}/policy` | — | Learning mode: proposed allowlist |
 

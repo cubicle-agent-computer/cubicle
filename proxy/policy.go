@@ -146,6 +146,7 @@ type State struct {
 	privateOK map[string]bool // hosts allowed to resolve to private addresses (test fixtures only)
 	resolver  *net.Resolver
 	log       func(Event)
+	mitm      *Interceptor // nil: no secret injection, every CONNECT is a tunnel
 }
 
 func NewState(privateOK []string, log func(Event)) *State {

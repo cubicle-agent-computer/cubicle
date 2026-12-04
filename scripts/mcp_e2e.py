@@ -1,5 +1,5 @@
 """Drive the Cubicle MCP server over stdio the way an MCP client does, and check every tool."""
-import json, subprocess, sys
+import json, os, subprocess, sys
 
 proc = subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 n = 0
@@ -27,8 +27,19 @@ names = sorted(t["name"] for t in rpc("tools/list")["tools"])
 assert names == ["create_sandbox", "destroy_sandbox", "read_file", "run_command", "write_file"], names
 print("  protocol    initialize + tools/list (5 tools)")
 
-sid = json.loads(tool("create_sandbox"))["id"]
+created = json.loads(tool("create_sandbox"))
+sid = created["id"]
 print(f"  create      {sid}")
+if os.environ.get("CUBICLE_EGRESS_ALLOW"):  # the operator's policy, not the agent's
+    assert created["egress"]["allow"] == os.environ["CUBICLE_EGRESS_ALLOW"].split(","), created
+    tool("write_file", sandbox_id=sid, path="/tmp/get.py",
+         content="import sys,urllib.request\nprint(urllib.request.urlopen(sys.argv[1], timeout=8).read().decode())\n")
+    host = os.environ["CUBICLE_EGRESS_ALLOW"].split(",")[0]
+    res = json.loads(tool("run_command", sandbox_id=sid, command=f"python3 /tmp/get.py http://{host}/"))
+    assert res["exit_code"] == 0 and "ok" in res["stdout"], res
+    res = json.loads(tool("run_command", sandbox_id=sid, command="python3 /tmp/get.py http://example.com/"))
+    assert res["exit_code"] != 0 and "403" in res["stderr"], res
+    print(f"  egress      operator allowlist applied: {host} ok, example.com 403")
 tool("run_command", sandbox_id=sid, command="mkdir -p /tmp/app")
 tool("write_file", sandbox_id=sid, path="/tmp/app/calc.py", content="def add(a, b):\n    return a + b\n")
 tool("write_file", sandbox_id=sid, path="/tmp/app/test_calc.py",

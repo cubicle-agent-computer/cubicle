@@ -1,6 +1,9 @@
 // Command mcp is the Cubicle MCP server (stdio). It exposes the control API as five tools
 // so an agent such as Claude Code can get its own sandboxed computer.
 // Env: CUBICLE_URL (default http://127.0.0.1:8787), CUBICLE_API_KEY.
+// The operator, not the agent, sets the sandbox's egress policy and secrets:
+// CUBICLE_EGRESS_ALLOW="pypi.org,*.github.com", CUBICLE_EGRESS_MODE=enforce|learn,
+// CUBICLE_SECRETS="GH_TOKEN@api.github.com,...". The agent sees only placeholders.
 package main
 
 import (
@@ -12,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -47,7 +51,7 @@ func schema(props map[string]any, req ...string) map[string]any {
 var str = map[string]any{"type": "string"}
 
 var tools = []map[string]any{
-	{"name": "create_sandbox", "description": "Create an isolated sandbox computer (gVisor, no network, non-root). Returns its id.", "inputSchema": schema(map[string]any{})},
+	{"name": "create_sandbox", "description": "Create an isolated sandbox computer (gVisor, non-root, default-deny network through the operator's egress allowlist). Returns its id, the allowed hosts, and placeholders for any secrets: put a placeholder where the secret goes (e.g. an Authorization header) and the proxy substitutes the real value for its host.", "inputSchema": schema(map[string]any{})},
 	{"name": "run_command", "description": "Run a shell command in a sandbox. Returns stdout, stderr and exit code.", "inputSchema": schema(map[string]any{"sandbox_id": str, "command": str, "timeout_s": map[string]any{"type": "integer"}}, "sandbox_id", "command")},
 	{"name": "write_file", "description": "Write a text file in a sandbox.", "inputSchema": schema(map[string]any{"sandbox_id": str, "path": str, "content": str}, "sandbox_id", "path", "content")},
 	{"name": "read_file", "description": "Read a text file from a sandbox.", "inputSchema": schema(map[string]any{"sandbox_id": str, "path": str}, "sandbox_id", "path")},
@@ -120,7 +124,8 @@ func call(name string, a map[string]any) (string, error) {
 	id := url.PathEscape(s(a, "sandbox_id"))
 	switch name {
 	case "create_sandbox":
-		return api("POST", "/sandboxes", nil, 201)
+		b, _ := json.Marshal(policyFromEnv())
+		return api("POST", "/sandboxes", b, 201)
 	case "run_command":
 		body := map[string]any{"cmd": s(a, "command")}
 		if t, ok := a["timeout_s"].(float64); ok {
@@ -142,6 +147,26 @@ func call(name string, a map[string]any) (string, error) {
 		return "destroyed " + s(a, "sandbox_id"), nil
 	}
 	return "", fmt.Errorf("unknown tool %q", name)
+}
+
+func list(env string) []string {
+	var out []string
+	for _, v := range strings.Split(os.Getenv(env), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// policyFromEnv builds the create body from the operator's environment.
+func policyFromEnv() map[string]any {
+	var secrets []map[string]string
+	for _, g := range list("CUBICLE_SECRETS") {
+		name, host, _ := strings.Cut(g, "@")
+		secrets = append(secrets, map[string]string{"name": name, "host": host})
+	}
+	return map[string]any{"mode": os.Getenv("CUBICLE_EGRESS_MODE"), "allow": list("CUBICLE_EGRESS_ALLOW"), "secrets": secrets}
 }
 
 func api(method, path string, body []byte, want int) (string, error) {

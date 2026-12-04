@@ -10,5 +10,6 @@ egress_env
 .cache/cubicle-api >.cache/mcp-e2e-api.log 2>&1 & API_PID=$!
 trap 'kill $API_PID 2>/dev/null' EXIT
 for _ in $(seq 1 50); do curl -sf "$CUBICLE_URL/healthz" >/dev/null && break; sleep 0.1; done
+[ -n "${CUBICLE_EGRESS_URL:-}" ] && export CUBICLE_EGRESS_ALLOW=echo.cubicle-test.svc.cluster.local
 echo "mcp-e2e"
 python3 scripts/mcp_e2e.py .cache/cubicle-mcp

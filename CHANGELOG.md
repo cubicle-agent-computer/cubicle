@@ -2,6 +2,20 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.9.0 (4 Dec 2026)
+- **Secret injection:** a sandbox can be granted a named secret for one host. The agent gets a placeholder (`cubicle-secret-NAME`). For granted hosts only, the proxy terminates TLS with a local Cubicle egress CA (sandboxes trust it through a mounted bundle), swaps the placeholder for the real value in headers and the query string, and scrubs the real value from response headers and bodies, even when it straddles reads. Every other host stays an end-to-end tunnel. Plain HTTP never gets a secret. Locally, values come from a Kubernetes Secret, standing in for AWS Secrets Manager.
+- **Revoke:** `POST /sandboxes/{id}/revoke` cuts network and credentials at the proxy (closing live connections), then force-deletes the pod. Both times are recorded as a `revoke` audit event.
+- **Receipts:** secrets granted and used, the TLS key exchange on intercepted connections, a REVOKED line, and FLAGGED when the agent edits agent or CI configuration (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`, `.github/workflows/` and others).
+- **Post-quantum TLS:** intercepted connections negotiate hybrid `X25519MLKEM768` on both legs by default (Go's TLS defaults; the sandbox's Python 3.12 negotiated it too). It's recorded per connection.
+- **MCP:** `create_sandbox` applies the operator's policy from the MCP server's environment (`CUBICLE_EGRESS_ALLOW`, `CUBICLE_EGRESS_MODE`, `CUBICLE_SECRETS`). The agent can't widen it.
+- **Fixed:** the proxy buffered streamed responses until they ended (plain HTTP and intercepted). Both now stream as data arrives.
+- **Checks:**
+  - `make unit`: interception end to end with a real TLS upstream (the real value arrives, the agent sees only the placeholder, both legs use X25519MLKEM768), and a scrubber test that splits the input at every byte. Receipt tests for secrets, revoke and config edits.
+  - New `make secrets-e2e`: the granted host gets the real value (checked by its SHA-256); an echoed value comes back as the placeholder in body and header; the value is absent from the sandbox's environment and files; no injection over plain HTTP; a config edit is FLAGGED; a live download is cut by Revoke (network cut in under 1 ms, pod killed in about 150 ms), the API then refuses the sandbox, the pod is gone, and the cut is in the audit log.
+  - `make mcp-e2e` checks the operator's allowlist through MCP: the allowed host works and another host gets 403.
+  - `make check` passes on a fresh cluster.
+- **Known limits:** request bodies aren't rewritten (headers and query only). For granted hosts, responses are released with a lag of up to the secret's length, so the scrubber never lets a partial match through. A granted host that stores a header value and shows it elsewhere could still disclose it; grant secrets only to the hosts that need them.
+
 ## v0.8.0 (4 Dec 2026)
 - **Egress proxy** (`proxy/`, Go with no dependencies, a static binary on a `scratch` image): the only exit from `cubicle-sandboxes`. Sandboxes reach it at the fixed ClusterIP `10.96.0.100:3128` and still have no DNS. It's default-deny, with a per-sandbox allowlist keyed by the pod IP the control API registers. It handles CONNECT tunnels (HTTPS end to end) and plain HTTP.
   - Private, loopback, link-local, CGNAT and reserved addresses are refused even when allowlisted. The proxy resolves DNS itself and dials the exact address it checked, so DNS rebinding can't steer it inside.

@@ -116,6 +116,12 @@ func (k Kube) ReadFile(ctx context.Context, pod, path string) (ExecResult, error
 	return k.run(ctx, nil, "exec", pod, "--", "cat", path)
 }
 
+// Kill force-deletes the pod now (no grace period); used by revoke.
+func (k Kube) Kill(ctx context.Context, pod string) error {
+	_, err := k.get(ctx, "delete", "pod", pod, "--grace-period=0", "--force", "--wait=false")
+	return err
+}
+
 func (k Kube) Release(ctx context.Context, id string) error {
 	_, err := k.get(ctx, "delete", "sandboxclaim", id, "--wait=false")
 	return err

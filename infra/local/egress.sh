@@ -29,7 +29,28 @@ if [ ! -s $T/echo.crt ]; then
     -extfile $T/ext -out $T/echo.crt 2>/dev/null
 fi
 
+# Interception CA: the proxy signs leaf certs with it, only for hosts that have a secret
+# grant. Sandboxes trust it through a bundle (public roots + this CA) in a ConfigMap.
+CA=$CACHE/egress-ca
+if [ ! -s $CA/ca.crt ]; then
+  mkdir -p $CA && chmod 700 $CA
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj "/CN=Cubicle egress CA (local)" \
+    -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign \
+    -keyout $CA/ca.key -out $CA/ca.crt 2>/dev/null
+fi
+cat /etc/ssl/certs/ca-certificates.crt $CA/ca.crt > $CA/ca-bundle.pem
+# Test secret for the e2e suite. Stands in for AWS Secrets Manager in the local loop.
+[ -s $CACHE/test-secret ] || (umask 077; printf 'tok_%s' "$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')" > $CACHE/test-secret)
+
 kubectl apply -f infra/local/egress.yaml >/dev/null
+kubectl -n cubicle-system create secret tls egress-ca --cert=$CA/ca.crt --key=$CA/ca.key \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n cubicle-system create secret generic egress-secrets --from-file=TEST_TOKEN=$CACHE/test-secret \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n cubicle-system create secret generic test-roots --from-file=ca.crt=$T/ca.crt \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n cubicle-sandboxes create configmap cubicle-ca --from-file=ca-bundle.pem=$CA/ca-bundle.pem \
+  --from-file=cubicle-ca.pem=$CA/ca.crt --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n cubicle-system create secret generic egress-admin --from-file=token=$CACHE/egress-token \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n cubicle-test create secret tls echo-tls --cert=$T/echo.crt --key=$T/echo.key \

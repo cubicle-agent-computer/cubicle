@@ -64,6 +64,34 @@ func TestNetwork(t *testing.T) {
 	}
 }
 
+func TestSecretsRevokeConfig(t *testing.T) {
+	evs := []audit.Event{
+		{Type: "session_start", Mode: "enforce", Secrets: []string{"GH_TOKEN@api.github.com", "NPM_TOKEN@registry.npmjs.org"}},
+		file(1, "a.py"), ex(2, "pytest", 0),
+		{Type: "network", Host: "api.github.com", Port: 443, Decision: "allowed", Secrets: []string{"GH_TOKEN"},
+			TLS: "intercepted; client X25519; upstream X25519MLKEM768"},
+		{Type: "revoke", Time: t0.Add(9 * time.Second), DurationMs: 12, RevokeKillMs: 140, Closed: 2},
+	}
+	r := Build(evs, "")
+	if r.Verdict != Verified || len(r.Secrets) != 2 || r.Secrets[0].Uses != 1 || r.Secrets[1].Uses != 0 || r.Revoke == nil {
+		t.Fatalf("receipt: %s %+v %+v", r.Verdict, r.Secrets, r.Revoke)
+	}
+	txt := r.Text()
+	for _, want := range []string{"GH_TOKEN@api.github.com used in 1 request", "client X25519, upstream X25519MLKEM768", "REVOKED", "cut in 12 ms"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("text missing %q:\n%s", want, txt)
+		}
+	}
+	for _, p := range []string{"/w/.claude/settings.json", "/w/AGENTS.md", "/w/.github/workflows/ci.yml", "/w/.mcp.json"} {
+		if r := Build(append(evs, file(1, p)), ""); r.Verdict != Flagged {
+			t.Errorf("%s: config edit should flag, got %s", p, r.Verdict)
+		}
+	}
+	if r := Build(append(evs, file(1, "/w/docs/claude.md")), ""); r.Verdict != Verified {
+		t.Errorf("ordinary file flagged: %v", r.Reasons)
+	}
+}
+
 func TestIsCheckNegatives(t *testing.T) {
 	for _, cmd := range []string{"python3 app.py", "echo pytest-like", "cat tsconfig.json", "ls test"} {
 		if IsCheck(cmd) {

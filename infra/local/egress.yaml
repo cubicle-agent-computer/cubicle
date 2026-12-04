@@ -16,12 +16,14 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
-      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: egress
         image: cubicle-egress:dev
         imagePullPolicy: Never
-        args: ["proxy", "-allow-private-host=echo.cubicle-test.svc.cluster.local"]
+        args: ["proxy", "-allow-private-host=echo.cubicle-test.svc.cluster.local",
+               "-ca-cert=/ca/tls.crt", "-ca-key=/ca/tls.key", "-secrets-dir=/secrets",
+               "-extra-roots=/test-roots/ca.crt"] # test-roots: local echo fixture only
         env:
         - name: CUBICLE_PROXY_TOKEN
           valueFrom: {secretKeyRef: {name: egress-admin, key: token}}
@@ -31,6 +33,14 @@ spec:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
           capabilities: {drop: ["ALL"]}
+        volumeMounts:
+        - {name: ca, mountPath: /ca, readOnly: true}
+        - {name: secrets, mountPath: /secrets, readOnly: true}
+        - {name: test-roots, mountPath: /test-roots, readOnly: true}
+      volumes: # secrets: a stand-in for AWS Secrets Manager in the local loop
+      - {name: ca, secret: {secretName: egress-ca}}
+      - {name: secrets, secret: {secretName: egress-secrets, defaultMode: 0440}}
+      - {name: test-roots, secret: {secretName: test-roots}}
 ---
 apiVersion: v1
 kind: Service

@@ -39,27 +39,48 @@ type NetHost struct {
 
 type Network struct {
 	Mode    string    // enforce | learn; "" means no egress proxy (no network at all)
+	KX      []string  // TLS key exchanges seen on intercepted connections, e.g. X25519MLKEM768
 	Allowed []NetHost // reached and on the allowlist
 	Learned []NetHost // learn mode: reached, but would be blocked under enforce
 	Blocked []NetHost
 }
 
 type Receipt struct {
-	Sandbox    string
-	Verdict    string
-	Reasons    []string
-	Checks     []Check
-	Files      []string
-	LastWrite  time.Time
-	Execs      int
-	Events     int
-	Start, End time.Time
-	Claim      string
-	Network    Network
+	Sandbox     string
+	Verdict     string
+	Reasons     []string
+	Checks      []Check
+	Files       []string
+	LastWrite   time.Time
+	Execs       int
+	Events      int
+	Start, End  time.Time
+	Claim       string
+	Network     Network
+	Secrets     []SecretUse
+	Revoke      *Revoke  `json:",omitempty"`
+	ConfigEdits []string // agent or CI configuration the agent changed
+}
+
+// SecretUse is one granted secret. The agent only ever held the placeholder.
+type SecretUse struct {
+	Grant string // NAME@host
+	Uses  int    // requests the proxy injected it into
+}
+
+type Revoke struct {
+	At        time.Time
+	NetworkMs int64 // network and credentials cut
+	KillMs    int64 // pod force-deleted
+	Closed    int   // live connections cut
 }
 
 // ignoredRE matches build caches that tools write as a side effect. They stay in the raw
 // log but don't count as "files changed" or make a check stale.
+// configRE matches files that steer agents or CI. An agent changing these can widen its
+// own permissions or persist instructions, so the receipt flags it (containment evidence).
+var configRE = regexp.MustCompile(`(^|/)(\.claude|\.cursor|\.codex|\.gemini|\.github/workflows)/|(^|/)(CLAUDE\.md|AGENTS\.md|GEMINI\.md|\.mcp\.json|\.cursorrules|\.clinerules)$`)
+
 var ignoredRE = regexp.MustCompile(`(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules/\.cache)(/|$)|\.pyc$`)
 
 func IsCheck(cmd string) bool { return checkRE.MatchString(" " + cmd + " ") }
@@ -69,6 +90,8 @@ func Build(evs []audit.Event, claim string) Receipt {
 	r := Receipt{Events: len(evs), Claim: claim}
 	files := map[string]bool{}
 	nets := map[string]map[string]*NetHost{"allowed": {}, "learned": {}, "blocked": {}}
+	uses, kx := map[string]int{}, map[string]bool{}
+	var grants []string
 	for _, e := range evs {
 		if r.Sandbox == "" {
 			r.Sandbox, r.Start = e.Sandbox, e.Time
@@ -86,6 +109,9 @@ func Build(evs []audit.Event, claim string) Receipt {
 			}
 		case "session_start":
 			r.Network.Mode = e.Mode
+			grants = e.Secrets
+		case "revoke":
+			r.Revoke = &Revoke{At: e.Time, NetworkMs: e.DurationMs, KillMs: e.RevokeKillMs, Closed: e.Closed}
 		case "network":
 			m := nets[e.Decision]
 			if m == nil {
@@ -100,11 +126,24 @@ func Build(evs []audit.Event, claim string) Receipt {
 			if e.Decision == "blocked" {
 				m[k].Reason = e.Reason
 			}
+			for _, n := range e.Secrets {
+				uses[n]++
+			}
+			if strings.HasPrefix(e.TLS, "intercepted") {
+				for _, part := range strings.Split(e.TLS, ";")[1:] {
+					if f := strings.Fields(part); len(f) == 2 && f[1] != "" {
+						kx[f[0]+" "+f[1]] = true
+					}
+				}
+			}
 		case "file":
 			if ignoredRE.MatchString(e.Path) {
 				continue
 			}
 			files[e.Path] = true
+			if configRE.MatchString(e.Path) {
+				r.ConfigEdits = append(r.ConfigEdits, e.Path)
+			}
 			if e.Time.After(r.LastWrite) {
 				r.LastWrite = e.Time
 			}
@@ -123,6 +162,15 @@ func Build(evs []audit.Event, claim string) Receipt {
 		return out
 	}
 	r.Network.Allowed, r.Network.Learned, r.Network.Blocked = list(nets["allowed"]), list(nets["learned"]), list(nets["blocked"])
+	for _, g := range grants {
+		name, _, _ := strings.Cut(g, "@")
+		r.Secrets = append(r.Secrets, SecretUse{Grant: g, Uses: uses[name]})
+	}
+	for k := range kx {
+		r.Network.KX = append(r.Network.KX, k)
+	}
+	sort.Strings(r.Network.KX)
+	r.ConfigEdits = dedupe(r.ConfigEdits)
 
 	var fresh []Check
 	for i := range r.Checks {
@@ -155,11 +203,28 @@ func Build(evs []audit.Event, claim string) Receipt {
 		r.Verdict = Flagged
 		r.Reasons = append(r.Reasons, fmt.Sprintf("%d blocked egress destination(s), e.g. %s (%s)", n, r.Network.Blocked[0].Host, r.Network.Blocked[0].Reason))
 	}
+	if len(r.ConfigEdits) > 0 {
+		r.Verdict = Flagged
+		r.Reasons = append(r.Reasons, "the agent changed agent or CI configuration: "+strings.Join(r.ConfigEdits, ", "))
+	}
 	if claim != "" && strings.Contains(strings.ToLower(claim), "pass") && r.Verdict != Verified {
 		r.Verdict = Flagged
 		r.Reasons = append(r.Reasons, fmt.Sprintf("the agent claimed %q but the record does not support it", claim))
 	}
 	return r
+}
+
+func dedupe(xs []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, x := range xs {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (r Receipt) Text() string {
@@ -198,6 +263,23 @@ func (r Receipt) Text() string {
 	}
 	for _, h := range nw.Blocked {
 		fmt.Fprintf(&b, "  ✗ %s  (%d; %s)\n", h.Host, h.Attempts, h.Reason)
+	}
+	if len(nw.KX) > 0 {
+		fmt.Fprintf(&b, "TLS key exchange   %s\n", strings.Join(nw.KX, ", "))
+	}
+	if len(r.Secrets) == 0 {
+		fmt.Fprintf(&b, "Secrets            none granted\n")
+	}
+	for _, u := range r.Secrets {
+		fmt.Fprintf(&b, "Secret             %s used in %d request(s) (injected by the proxy; the agent held only a placeholder)\n", u.Grant, u.Uses)
+	}
+	if rv := r.Revoke; rv != nil {
+		cut := fmt.Sprint(rv.NetworkMs)
+		if rv.NetworkMs == 0 {
+			cut = "<1"
+		}
+		fmt.Fprintf(&b, "REVOKED            %s: network and credentials cut in %s ms, pod killed in %d ms, %d live connection(s) closed\n",
+			rv.At.Format("15:04:05"), cut, rv.KillMs, rv.Closed)
 	}
 	fmt.Fprintf(&b, "Integrity          %d events · hash chain OK\n", r.Events)
 	return b.String()

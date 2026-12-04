@@ -70,6 +70,10 @@ func (st *State) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodConnect {
+		if names := grants(ses.pol, host); len(names) > 0 && st.mitm != nil {
+			st.intercept(w, ses, &ev, host, addr, names, finish)
+			return
+		}
 		st.tunnel(w, ses, &ev, addr, finish)
 	} else {
 		st.forward(w, r, ses, &ev, addr, finish)
@@ -158,13 +162,23 @@ func (st *State) forward(w http.ResponseWriter, r *http.Request, ses *session, e
 		w.Header()[k] = vs
 	}
 	w.WriteHeader(resp.StatusCode)
-	ev.BytesDown, _ = io.Copy(w, resp.Body)
+	ev.BytesDown, _ = io.Copy(flushWriter{w}, resp.Body) // stream, don't buffer to the end
 	ev.BytesUp = body.n
 	reason := ""
 	if ses.isRevoked() {
 		reason = "revoked"
 	}
 	finish(resp.StatusCode, reason)
+}
+
+type flushWriter struct{ w http.ResponseWriter }
+
+func (f flushWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if fl, ok := f.w.(http.Flusher); ok {
+		fl.Flush()
+	}
+	return n, err
 }
 
 type countReader struct {

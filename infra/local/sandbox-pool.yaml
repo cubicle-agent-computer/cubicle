@@ -17,6 +17,7 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         seccompProfile: {type: RuntimeDefault}
+      volumes: [{name: cubicle-ca, configMap: {name: cubicle-ca}}]
       containers:
       - name: main
         image: python:3.12-slim
@@ -26,6 +27,14 @@ spec:
         - {name: HTTP_PROXY, value: "http://10.96.0.100:3128"}
         - {name: https_proxy, value: "http://10.96.0.100:3128"}
         - {name: http_proxy, value: "http://10.96.0.100:3128"}
+        # Trust: public roots + the Cubicle egress CA (used only for hosts with a secret grant)
+        - {name: SSL_CERT_FILE, value: /etc/cubicle/ca-bundle.pem}
+        - {name: REQUESTS_CA_BUNDLE, value: /etc/cubicle/ca-bundle.pem}
+        - {name: PIP_CERT, value: /etc/cubicle/ca-bundle.pem}
+        - {name: CURL_CA_BUNDLE, value: /etc/cubicle/ca-bundle.pem}
+        - {name: GIT_SSL_CAINFO, value: /etc/cubicle/ca-bundle.pem}
+        - {name: NODE_EXTRA_CA_CERTS, value: /etc/cubicle/cubicle-ca.pem}
+        volumeMounts: [{name: cubicle-ca, mountPath: /etc/cubicle, readOnly: true}]
         securityContext:
           allowPrivilegeEscalation: false
           capabilities: {drop: ["ALL"]}

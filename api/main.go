@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"sync"
 	"time"
@@ -72,6 +73,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("PUT /sandboxes/{id}/files", s.writeFile)
 	m.HandleFunc("GET /sandboxes/{id}/files", s.readFile)
 	m.HandleFunc("DELETE /sandboxes/{id}", s.destroy)
+	m.HandleFunc("POST /sandboxes/{id}/revoke", s.revoke)
 	m.HandleFunc("GET /sandboxes/{id}/receipt", s.receipt)
 	m.HandleFunc("GET /sandboxes/{id}/policy", s.policy)
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
@@ -111,9 +113,14 @@ func (s *Server) pod(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 // createReq is the optional body of POST /sandboxes: the sandbox's egress policy.
 type createReq struct {
-	Mode  string   `json:"mode"`  // enforce (default) | learn
-	Allow []string `json:"allow"` // hosts the agent may reach through the proxy
+	Mode    string   `json:"mode"`    // enforce (default) | learn
+	Allow   []string `json:"allow"`   // hosts the agent may reach through the proxy
+	Secrets []Grant  `json:"secrets"` // secrets the proxy injects, each for one host
 }
+
+var secretNameRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+
+func placeholder(name string) string { return "cubicle-secret-" + name }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	var req createReq
@@ -129,6 +136,13 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	if req.Mode != "enforce" && req.Mode != "learn" {
 		reply(w, http.StatusBadRequest, map[string]string{"error": "mode must be enforce or learn"})
 		return
+	}
+	for _, g := range req.Secrets {
+		if !secretNameRE.MatchString(g.Name) || g.Host == "" {
+			reply(w, http.StatusBadRequest, map[string]string{"error": "secrets: each needs a NAME ([A-Z0-9_]) and a host"})
+			return
+		}
+		req.Allow = append(req.Allow, g.Host) // a grant implies the host is reachable
 	}
 	if (req.Mode == "learn" || len(req.Allow) > 0) && !s.egress.Enabled() {
 		reply(w, http.StatusBadRequest, map[string]string{"error": "no egress proxy configured; sandboxes have no network"})
@@ -161,7 +175,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	ip := ""
 	if s.egress.Enabled() {
 		if ip, err = s.kube.PodIP(ctx, pod); err == nil {
-			err = s.egress.Register(ctx, ip, EgressPolicy{Sandbox: id, Mode: req.Mode, Allow: req.Allow})
+			err = s.egress.Register(ctx, ip, EgressPolicy{Sandbox: id, Mode: req.Mode, Allow: req.Allow, Secrets: req.Secrets})
 		}
 		if err != nil {
 			s.kube.Release(context.Background(), id)
@@ -172,10 +186,16 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.pods[id], s.snap[id], s.smu[id], s.ips[id] = pod, base, &sync.Mutex{}, ip
 	s.mu.Unlock()
-	s.rec.Record(id, audit.Event{Type: "session_start", Time: start.UTC(), Mode: req.Mode, Allow: req.Allow})
+	names, phs := []string{}, map[string]string{}
+	for _, g := range req.Secrets {
+		names = append(names, g.Name+"@"+g.Host)
+		phs[g.Name] = placeholder(g.Name)
+	}
+	s.rec.Record(id, audit.Event{Type: "session_start", Time: start.UTC(), Mode: req.Mode, Allow: req.Allow, Secrets: names})
 	reply(w, http.StatusCreated, map[string]any{
 		"id": id, "claim_ms": claimed.Milliseconds(), "ready_ms": time.Since(start).Milliseconds(),
-		"egress": map[string]any{"enabled": s.egress.Enabled(), "mode": req.Mode, "allow": req.Allow},
+		"egress":  map[string]any{"enabled": s.egress.Enabled(), "mode": req.Mode, "allow": req.Allow},
+		"secrets": phs, // placeholders: send these; the proxy swaps in the real value for the granted host only
 	})
 }
 
@@ -317,6 +337,42 @@ func (s *Server) recordFileChanges(id, pod string, execSeq int) {
 	if len(evs) > 0 {
 		s.rec.Record(id, evs...)
 	}
+}
+
+// revoke is the kill switch: cut the sandbox's network and credentials first (the
+// measured containment time), then force-delete its pod. It is recorded in the audit log.
+func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
+	pod, ok := s.pod(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	start := time.Now()
+	s.mu.Lock()
+	ip := s.ips[id]
+	s.mu.Unlock()
+	closed := 0
+	if ip != "" {
+		n, err := s.egress.Revoke(r.Context(), ip)
+		if err != nil {
+			fail(w, http.StatusBadGateway, err)
+			return
+		}
+		closed = n
+	}
+	netMs := time.Since(start).Milliseconds()
+	s.kube.Kill(r.Context(), pod)
+	s.kube.Release(r.Context(), id)
+	killMs := time.Since(start).Milliseconds()
+	s.recordNetwork(id)
+	s.mu.Lock()
+	delete(s.pods, id)
+	delete(s.snap, id)
+	delete(s.smu, id)
+	delete(s.ips, id)
+	s.mu.Unlock()
+	s.rec.Record(id, audit.Event{Type: "revoke", Time: start.UTC(), DurationMs: netMs, RevokeKillMs: killMs, Closed: closed})
+	reply(w, http.StatusOK, map[string]any{"network_cut_ms": netMs, "killed_ms": killMs, "connections_closed": closed})
 }
 
 // recordNetwork pulls the sandbox's new connection events from the proxy into its audit log.
