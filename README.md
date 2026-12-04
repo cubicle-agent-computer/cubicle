@@ -10,7 +10,7 @@ Requires Docker, kind, kubectl and make. `make up` downloads pinned gVisor and a
 ```bash
 make up      # fresh kind cluster + gVisor RuntimeClass "sandbox-local" + agent-sandbox controller
 make smoke   # create a hardened sandbox, prove it's sandboxed and isolated, exec, write/read a file, delete
-make escape  # escape suite: 12 checks from inside a sandbox, each with a control pod that must succeed
+make escape  # escape suite: 15 checks (host, cluster and public internet) from inside a sandbox, each with a control pod that must succeed
 make check   # smoke + escape (required before every release)
 make down    # delete the cluster
 ```

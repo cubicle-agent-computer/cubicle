@@ -44,4 +44,4 @@ agent-sandbox v1.0.12 already includes the `SandboxTemplate`, `SandboxClaim` and
 - **The escape suite was checked against a broken sandbox.** With runc, root, capabilities, a token and no policy, 10 of 12 checks fail. E06 (runtime sockets) still passed because no hostPath was mounted, so add a hostPath mutation when the Kata template lands. E12 (IMDS) is skipped locally and only means something on EKS.
 
 ## Not covered yet
-Kata on nested-virt EKS and the benchmarks are week 2. The egress-deny suite (public internet) is also week 2, written to fail until the week-5 proxy. The Recorder is week 4.
+Kata on nested-virt EKS and the benchmarks are week 2. The egress-deny checks (E13–E15) landed in v0.3.0. X01, allowlisted access through the proxy, waits for week 5. The Recorder is week 4.

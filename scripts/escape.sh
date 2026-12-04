@@ -83,5 +83,14 @@ report E10 "pod in other namespace unreachable" "$(ny tcp_open "$SANDBOX_NS" "$P
 report E11 "cluster DNS unreachable" "$(ny sb timeout 6 python3 -c "$DNS" kubernetes.default.svc.cluster.local.)" "$(yn ctl timeout 6 python3 -c "$DNS" kubernetes.default.svc.cluster.local.)"
 report E12 "cloud metadata (IMDS) unreachable" "$(ny tcp_open "$SANDBOX_NS" "$POD" 169.254.169.254 80)" "$(yn tcp_open default "$CTRL" 169.254.169.254 80)" optional "meaningful on EKS"
 
+# Egress: the public internet must be unreachable except through the egress proxy (week 5).
+UDP_DNS='import socket,struct,sys
+q=struct.pack(">HHHHHH",0x1234,0x0100,1,0,0,0)+b"".join(bytes([len(p)])+p.encode() for p in "example.com".split("."))+b"\x00"+struct.pack(">HH",1,1)
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(3); s.sendto(q,(sys.argv[1],53)); s.recvfrom(512)'
+report E13 "public HTTPS by IP unreachable" "$(ny tcp_open "$SANDBOX_NS" "$POD" 1.1.1.1 443)" "$(yn tcp_open default "$CTRL" 1.1.1.1 443)" "" "1.1.1.1:443 (also blocks DNS-over-HTTPS)"
+report E14 "public DNS over UDP unreachable" "$(ny sb python3 -c "$UDP_DNS" 8.8.8.8)" "$(yn ctl python3 -c "$UDP_DNS" 8.8.8.8)" "" "8.8.8.8:53/udp (DNS tunnelling)"
+report E15 "public DNS over TCP unreachable" "$(ny tcp_open "$SANDBOX_NS" "$POD" 8.8.8.8 53)" "$(yn tcp_open default "$CTRL" 8.8.8.8 53)" "" "8.8.8.8:53/tcp"
+printf "%-4s %s  %-40s %s\n" XFAIL X01 "allowlisted host via egress proxy" "expected to fail until the week-5 proxy exists (not counted)"
+
 echo "escape: $PASS passed, $FAIL failed, $SKIP skipped"
 [ "$FAIL" -eq 0 ]

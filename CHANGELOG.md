@@ -2,6 +2,11 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.3.0 (4 Dec 2026)
+- **Egress-deny checks** were added to the escape suite. E13 tries public HTTPS by IP, which also covers DNS-over-HTTPS. E14 tries public DNS over UDP, the DNS-tunnelling route, and E15 tries public DNS over TCP. Each control pod must reach the internet.
+- X01 is listed as XFAIL and not counted: an allowlisted host through the egress proxy should be reachable, which can't happen until the week-5 proxy exists.
+- **Check:** on the local cluster, `make check` passes 14 checks with 1 skip. With the deny policy removed, E13–E15 fail and the suite exits 1.
+
 ## v0.2.0 (3 Dec 2026)
 - **Escape suite** (`make escape`, `scripts/escape.sh`): 12 checks from inside a sandbox. They cover kernel, service-account token, capabilities, root, runtime sockets, the Kubernetes API, the kubelet, pods in the same and other namespaces, cluster DNS, and cloud metadata. Each check also runs from a plain control pod, where it must succeed, so a "blocked" result can't be vacuous.
 - **Hardened sandboxes:** they run in the `cubicle-sandboxes` namespace with a default-deny NetworkPolicy. They're non-root with all capabilities dropped, no privilege escalation, no service-account token and no service env links.
