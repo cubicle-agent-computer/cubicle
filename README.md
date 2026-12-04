@@ -10,12 +10,14 @@ Requires Docker, kind, kubectl and make. `make up` downloads pinned gVisor and a
 ```bash
 make up      # fresh kind cluster + gVisor RuntimeClass "sandbox-local" + agent-sandbox controller
 make smoke   # create a hardened sandbox, prove it's sandboxed and isolated, exec, write/read a file, delete
-make escape  # escape suite: 15 checks (host, cluster and public internet) from inside a sandbox, each with a control pod that must succeed
+make escape  # escape suite: 18 checks (host, cluster, public internet, egress proxy) from inside a sandbox, each with a control that must succeed
 make api-e2e # control API end to end: auth, warm create < 2 s, isolation at hand-out, exec, files, destroy
 make mcp-e2e # MCP server over stdio: protocol, all 5 tools, an agent-style write/test task
 make receipt-e2e # recorder + receipts: stale green, false claims, completeness, hash chain
+make egress-e2e  # egress proxy: allowlist, CONNECT, private-address refusal, Learning mode, receipt network section
+make egress  # rebuild and redeploy the egress proxy on a live cluster
 make demo    # interview prototypes from a real recorded session: .cache/demo/{replay.html,receipt.txt,evidence.html}
-make check   # unit + smoke + escape + api-e2e + mcp-e2e + receipt-e2e (required before every release)
+make check   # unit + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e (required before every release)
 ```
 
 ## Recorder and receipts
@@ -25,6 +27,14 @@ The API writes a hash-chained JSONL audit log per sandbox to `CUBICLE_AUDIT_DIR`
 
 The verdicts: **Verified** means a check ran after the last edit and passed. **Unverified** means no check ran, or the checks are "stale green" (files changed after the last check). **Flagged** means a check failed on the final code, or the agent's claim contradicts the record.
 
+## Egress proxy and Learning mode
+Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies), which they reach at a fixed ClusterIP (they have no DNS). Default is deny.
+- `POST /sandboxes` takes an optional policy: `{"allow": ["pypi.org", "*.github.com", "host:8443"], "mode": "enforce"}`. A bare host allows ports 80 and 443 only.
+- Private, loopback, link-local (cloud metadata) and reserved addresses are refused **even if allowlisted**. The proxy resolves DNS itself and dials the address it checked.
+- Every attempt, allowed or blocked, becomes a `network` event in the sandbox's audit log. A blocked attempt makes the receipt FLAGGED.
+- **Learning mode** (`"mode": "learn"`) lets public traffic through, records it, and `GET /sandboxes/{id}/policy` (or `go run ./api/cmd/policy logs/*.jsonl` across runs) proposes an allowlist for a person to approve.
+- HTTPS is tunnelled end to end (CONNECT): the proxy sees host, port and byte counts, not content.
+
 ## MCP server
 `mcp/` is a stdio MCP server with tools `create_sandbox`, `run_command`, `write_file`, `read_file` and `destroy_sandbox`. It calls the control API (`CUBICLE_URL`, `CUBICLE_API_KEY`). To use it with Claude Code, see [docs/demo.md](docs/demo.md).
 
@@ -33,17 +43,19 @@ The verdicts: **Verified** means a check ran after the last edit and passed. **U
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| POST | `/sandboxes` | — | `{id, claim_ms, ready_ms}`, sent only once the network deny is confirmed from inside |
+| POST | `/sandboxes` | optional `{"allow": [...], "mode": "enforce\|learn"}` | `{id, claim_ms, ready_ms, egress}`, sent only once the network deny is confirmed from inside |
 | POST | `/sandboxes/{id}/exec` | `{"cmd": "...", "timeout_s": 60}` | `{stdout, stderr, exit_code, duration_ms}` |
 | PUT | `/sandboxes/{id}/files?path=` | raw bytes | 204 |
 | GET | `/sandboxes/{id}/files?path=` | — | raw bytes |
-| DELETE | `/sandboxes/{id}` | — | 204 |
+| DELETE | `/sandboxes/{id}` | — | 204 (the proxy policy is revoked first) |
+| GET | `/sandboxes/{id}/receipt` | `claim=`, `format=text` | the receipt |
+| GET | `/sandboxes/{id}/policy` | — | Learning mode: proposed allowlist |
 
 ```text
 make down    # delete the cluster
 ```
 
-Layout: `infra/` (local cluster now, Terraform later) · `api/` (Go control API) · `mcp/` (MCP server) · `scripts/` · `docs/decisions/` (technical decision records).
+Layout: `infra/` (local cluster now, Terraform later) · `api/` (Go control API) · `proxy/` (egress proxy) · `mcp/` (MCP server) · `scripts/` · `docs/decisions/` (technical decision records).
 
 ## Releases
 Every code change goes through the same steps: a branch, a PR to `main`, `make check` passing, a `CHANGELOG.md` entry that names the check, then a tagged GitHub release. Nothing reaches `main` outside a release.

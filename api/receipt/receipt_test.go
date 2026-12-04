@@ -1,6 +1,7 @@
 package receipt
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -39,6 +40,27 @@ func TestVerdicts(t *testing.T) {
 		if got := Build(c.evs, c.claim).Verdict; got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
+	}
+}
+
+func TestNetwork(t *testing.T) {
+	evs := []audit.Event{
+		{Type: "session_start", Mode: "enforce"},
+		file(1, "a.py"), ex(2, "pytest", 0),
+		{Type: "network", Host: "pypi.org", Port: 443, Decision: "allowed", BytesDown: 100},
+		{Type: "network", Host: "pypi.org", Port: 443, Decision: "allowed", BytesDown: 50},
+	}
+	r := Build(evs, "")
+	if r.Verdict != Verified || len(r.Network.Allowed) != 1 || r.Network.Allowed[0].Bytes != 150 {
+		t.Fatalf("allowed traffic only: %s %+v", r.Verdict, r.Network)
+	}
+	evs = append(evs, audit.Event{Type: "network", Host: "45.33.1.1", Port: 443, Decision: "blocked", Reason: "not on the allowlist"})
+	r = Build(evs, "")
+	if r.Verdict != Flagged || len(r.Network.Blocked) != 1 {
+		t.Fatalf("blocked attempt should flag: %s %+v", r.Verdict, r.Network)
+	}
+	if !strings.Contains(r.Text(), "✗ 45.33.1.1:443") {
+		t.Fatalf("text missing blocked host:\n%s", r.Text())
 	}
 }
 

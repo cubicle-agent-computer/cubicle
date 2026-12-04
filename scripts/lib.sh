@@ -63,3 +63,21 @@ wait_isolated() {
   done
   return 1
 }
+
+# The egress proxy (infra/local/egress.yaml): fixed ClusterIP for sandboxes, NodePort admin for the API.
+EGRESS_PROXY=http://10.96.0.100:3128
+# egress_env: point the control API at the proxy's admin API (call before starting it).
+egress_env() {
+  local tok; tok="$(dirname "${BASH_SOURCE[0]}")/../.cache/egress-token"
+  [ -s "$tok" ] || return 0
+  export CUBICLE_EGRESS_TOKEN; CUBICLE_EGRESS_TOKEN=$(cat "$tok")
+  export CUBICLE_EGRESS_URL; CUBICLE_EGRESS_URL=http://$(node_ip):30090
+}
+# PROBE_URL URL [PROXY]: fetch through the proxy. Exit 0 ok, 3 if the proxy refused (403), 1 other.
+PROBE_URL='import ssl,sys,urllib.request
+p=sys.argv[2] if len(sys.argv)>2 else None
+h=[urllib.request.HTTPSHandler(context=ssl._create_unverified_context())]
+if p: h.append(urllib.request.ProxyHandler({"http":p,"https":p}))
+try: print(urllib.request.build_opener(*h).open(sys.argv[1],timeout=8).read(200).decode(errors="replace"))
+except Exception as e:
+  print(e); sys.exit(3 if "403" in str(e) else 1)'

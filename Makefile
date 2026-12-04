@@ -2,9 +2,11 @@
 export DOCKER_HOST ?= unix:///var/run/docker.sock
 export KUBECONFIG := $(CURDIR)/.cache/kubeconfig
 
-.PHONY: up down smoke escape api-e2e mcp-e2e receipt-e2e unit demo check
+.PHONY: up down egress smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e unit demo check
 up:
 	infra/local/up.sh
+egress:
+	infra/local/egress.sh
 down:
 	kind delete cluster --name cubicle
 smoke:
@@ -22,9 +24,13 @@ mcp-e2e:
 receipt-e2e:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/receipt-e2e.sh
+egress-e2e:
+	@test -f $(KUBECONFIG) || $(MAKE) up
+	scripts/egress-e2e.sh
 demo:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/demo-artifacts.sh
 unit:
 	cd api && go vet ./... && go test ./...
-check: unit smoke escape api-e2e mcp-e2e receipt-e2e
+	cd proxy && go vet ./... && go test -race ./...
+check: unit smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e

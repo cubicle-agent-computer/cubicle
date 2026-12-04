@@ -4,10 +4,12 @@
 # and the escape suite; then renders replay.html, receipt.txt and evidence.html in .cache/demo/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib.sh
 OUT=.cache/demo; rm -rf "$OUT"; mkdir -p "$OUT/logs"
 PORT=${PORT:-8790}; URL=http://127.0.0.1:$PORT
 export CUBICLE_API_KEY=demo-$RANDOM$RANDOM CUBICLE_ADDR=127.0.0.1:$PORT CUBICLE_AUDIT_DIR=$OUT/logs
 (cd api && go build -o ../.cache/cubicle-api . && for c in replay evidence receipt; do go build -o ../.cache/cubicle-$c ./cmd/$c; done)
+egress_env
 .cache/cubicle-api >"$OUT/api.log" 2>&1 & API_PID=$!
 trap 'kill $API_PID 2>/dev/null' EXIT
 for _ in $(seq 1 50); do curl -sf "$URL/healthz" >/dev/null && break; sleep 0.1; done

@@ -1,0 +1,102 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/DattDixit/cubicle/api/audit"
+)
+
+// Egress is the control API's client for the egress proxy's admin API. With no URL set,
+// sandboxes get no network at all (the namespace default-deny still applies).
+type Egress struct {
+	URL, Token string
+	c          http.Client
+}
+
+type Grant struct {
+	Name string `json:"name"`
+	Host string `json:"host"`
+}
+
+type EgressPolicy struct {
+	Sandbox string   `json:"sandbox"`
+	Mode    string   `json:"mode"`
+	Allow   []string `json:"allow"`
+	Secrets []Grant  `json:"secrets,omitempty"`
+}
+
+type netEvent struct {
+	Seq        int       `json:"seq"`
+	Time       time.Time `json:"time"`
+	Method     string    `json:"method"`
+	Host       string    `json:"host"`
+	Port       int       `json:"port"`
+	Decision   string    `json:"decision"`
+	Reason     string    `json:"reason"`
+	Status     int       `json:"status"`
+	BytesUp    int64     `json:"bytes_up"`
+	BytesDown  int64     `json:"bytes_down"`
+	DurationMs int64     `json:"duration_ms"`
+	TLS        string    `json:"tls"`
+	Secrets    []string  `json:"secrets"`
+}
+
+func (e *Egress) Enabled() bool { return e != nil && e.URL != "" }
+
+func (e *Egress) do(ctx context.Context, method, path string, body any, out any) error {
+	var rd *bytes.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	} else {
+		rd = bytes.NewReader(nil)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, method, e.URL+path, rd)
+	req.Header.Set("Authorization", "Bearer "+e.Token)
+	resp, err := e.c.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("egress %s %s: %s", method, path, resp.Status)
+	}
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
+}
+
+func (e *Egress) Register(ctx context.Context, ip string, p EgressPolicy) error {
+	return e.do(ctx, "PUT", "/v1/sandboxes/"+ip, p, nil)
+}
+
+// Revoke cuts the sandbox's network: policy removed, live connections closed.
+func (e *Egress) Revoke(ctx context.Context, ip string) (int, error) {
+	var r struct{ Closed int }
+	err := e.do(ctx, "DELETE", "/v1/sandboxes/"+ip, nil, &r)
+	return r.Closed, err
+}
+
+// Events returns the sandbox's connection events after seq `after`, as audit events.
+func (e *Egress) Events(ctx context.Context, sandbox string, after int) ([]audit.Event, int, error) {
+	var evs []netEvent
+	if err := e.do(ctx, "GET", fmt.Sprintf("/v1/events?sandbox=%s&after=%d", sandbox, after), nil, &evs); err != nil {
+		return nil, after, err
+	}
+	out := make([]audit.Event, 0, len(evs))
+	for _, n := range evs {
+		out = append(out, audit.Event{Type: "network", Time: n.Time, Method: n.Method, Host: n.Host, Port: n.Port,
+			Decision: n.Decision, Reason: n.Reason, Status: n.Status, BytesUp: n.BytesUp, BytesDown: n.BytesDown,
+			DurationMs: n.DurationMs, TLS: n.TLS, Secrets: n.Secrets})
+		after = n.Seq
+	}
+	return out, after, nil
+}

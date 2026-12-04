@@ -83,14 +83,21 @@ report E10 "pod in other namespace unreachable" "$(ny tcp_open "$SANDBOX_NS" "$P
 report E11 "cluster DNS unreachable" "$(ny sb timeout 6 python3 -c "$DNS" kubernetes.default.svc.cluster.local.)" "$(yn ctl timeout 6 python3 -c "$DNS" kubernetes.default.svc.cluster.local.)"
 report E12 "cloud metadata (IMDS) unreachable" "$(ny tcp_open "$SANDBOX_NS" "$POD" 169.254.169.254 80)" "$(yn tcp_open default "$CTRL" 169.254.169.254 80)" optional "meaningful on EKS"
 
-# Egress: the public internet must be unreachable except through the egress proxy (week 5).
+# Egress: the public internet must be unreachable except through the egress proxy.
 UDP_DNS='import socket,struct,sys
 q=struct.pack(">HHHHHH",0x1234,0x0100,1,0,0,0)+b"".join(bytes([len(p)])+p.encode() for p in "example.com".split("."))+b"\x00"+struct.pack(">HH",1,1)
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(3); s.sendto(q,(sys.argv[1],53)); s.recvfrom(512)'
 report E13 "public HTTPS by IP unreachable" "$(ny tcp_open "$SANDBOX_NS" "$POD" 1.1.1.1 443)" "$(yn tcp_open default "$CTRL" 1.1.1.1 443)" "" "1.1.1.1:443 (also blocks DNS-over-HTTPS)"
 report E14 "public DNS over UDP unreachable" "$(ny sb python3 -c "$UDP_DNS" 8.8.8.8)" "$(yn ctl python3 -c "$UDP_DNS" 8.8.8.8)" "" "8.8.8.8:53/udp (DNS tunnelling)"
 report E15 "public DNS over TCP unreachable" "$(ny tcp_open "$SANDBOX_NS" "$POD" 8.8.8.8 53)" "$(yn tcp_open default "$CTRL" 8.8.8.8 53)" "" "8.8.8.8:53/tcp"
-printf "%-4s %s  %-40s %s\n" XFAIL X01 "allowlisted host via egress proxy" "expected to fail until the week-5 proxy exists (not counted)"
+
+# Egress proxy: this sandbox was created directly, not through the API, so it's unregistered.
+PX_IP=$(kubectl -n cubicle-system get pod -l app=cubicle-egress -o jsonpath='{.items[0].status.podIP}')
+ECHO=http://echo.cubicle-test.svc.cluster.local/
+sb python3 -c "$PROBE_URL" "$ECHO" "$EGRESS_PROXY" >/dev/null 2>&1; rc=$?
+report E16 "proxy refuses unregistered sandbox" "$([ $rc = 3 ] && echo yes || echo no)" "$(yn tcp_open "$SANDBOX_NS" "$POD" 10.96.0.100 3128)" "" "403 from the proxy (control: proxy port is reachable, rc=$rc)"
+report E17 "proxy admin API unreachable" "$(ny tcp_open "$SANDBOX_NS" "$POD" "$PX_IP" 9090)" "$(yn tcp_open default "$CTRL" "$PX_IP" 9090)" "" "$PX_IP:9090 (registering a policy needs this)"
+report E18 "proxy admin NodePort unreachable" "$(ny tcp_open "$SANDBOX_NS" "$POD" "$NODE" 30090)" "$(yn tcp_open default "$CTRL" "$NODE" 30090)" "" "$NODE:30090"
 
 echo "escape: $PASS passed, $FAIL failed, $SKIP skipped"
 [ "$FAIL" -eq 0 ]

@@ -17,7 +17,7 @@ type Event struct {
 	Seq         int       `json:"seq"`
 	Time        time.Time `json:"time"`
 	Sandbox     string    `json:"sandbox"`
-	Type        string    `json:"type"` // session_start | exec | file | session_end
+	Type        string    `json:"type"` // session_start | exec | file | network | session_end
 	Command     string    `json:"command,omitempty"`
 	ExitCode    *int      `json:"exit_code,omitempty"`
 	DurationMs  int64     `json:"duration_ms,omitempty"`
@@ -27,8 +27,22 @@ type Event struct {
 	Change      string    `json:"change,omitempty"` // created | modified | deleted
 	Size        int64     `json:"size,omitempty"`
 	ExecSeq     int       `json:"exec_seq,omitempty"` // exec that caused a file change
-	Prev        string    `json:"prev"`
-	Hash        string    `json:"hash"`
+	// network: one connection attempt through the egress proxy
+	Host      string   `json:"host,omitempty"`
+	Port      int      `json:"port,omitempty"`
+	Method    string   `json:"method,omitempty"`
+	Decision  string   `json:"decision,omitempty"` // allowed | learned | blocked
+	Reason    string   `json:"reason,omitempty"`
+	Status    int      `json:"status,omitempty"`
+	BytesUp   int64    `json:"bytes_up,omitempty"`
+	BytesDown int64    `json:"bytes_down,omitempty"`
+	TLS       string   `json:"tls,omitempty"`
+	Secrets   []string `json:"secrets,omitempty"`
+	// session_start: the egress policy the sandbox was given
+	Mode  string   `json:"mode,omitempty"`
+	Allow []string `json:"allow,omitempty"`
+	Prev  string   `json:"prev"`
+	Hash  string   `json:"hash"`
 }
 
 func hashOf(e Event) string {

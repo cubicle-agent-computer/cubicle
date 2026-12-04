@@ -1,0 +1,211 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAllowed(t *testing.T) {
+	p := Policy{Allow: []string{"pypi.org", "*.github.com", "Echo.Test:8443"}}
+	cases := []struct {
+		host string
+		port int
+		want bool
+	}{
+		{"pypi.org", 443, true}, {"pypi.org", 80, true}, {"PYPI.org.", 443, true},
+		{"pypi.org", 22, false}, {"files.pypi.org", 443, false},
+		{"api.github.com", 443, true}, {"github.com", 443, false}, {"evilgithub.com", 443, false},
+		{"echo.test", 8443, true}, {"echo.test", 443, false},
+	}
+	for _, c := range cases {
+		if got := p.allowed(c.host, c.port); got != c.want {
+			t.Errorf("allowed(%s:%d) = %v, want %v", c.host, c.port, got, c.want)
+		}
+	}
+}
+
+func TestForbidden(t *testing.T) {
+	for _, s := range []string{"10.96.0.1", "172.18.0.2", "192.168.1.1", "127.0.0.1", "169.254.169.254",
+		"100.64.0.1", "0.0.0.0", "::1", "fd00:ec2::254", "::ffff:10.0.0.1", "fe80::1"} {
+		if !forbidden(netip.MustParseAddr(s)) {
+			t.Errorf("%s should be forbidden", s)
+		}
+	}
+	for _, s := range []string{"1.1.1.1", "151.101.0.223", "2606:4700::1111"} {
+		if forbidden(netip.MustParseAddr(s)) {
+			t.Errorf("%s should be allowed", s)
+		}
+	}
+}
+
+// harness: a proxy whose resolver maps every name to 127.0.0.1, and "fixture" names
+// are marked private-OK so tests can reach local upstreams.
+func harness(t *testing.T, fixtures ...string) (*State, *httptest.Server) {
+	st := NewState(fixtures, nil)
+	st.resolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return nil, fmt.Errorf("no dns in tests")
+	}}
+	px := httptest.NewServer(st)
+	t.Cleanup(px.Close)
+	return st, px
+}
+
+func client(px *httptest.Server) *http.Client {
+	u, _ := url.Parse(px.URL)
+	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u)}, Timeout: 5 * time.Second}
+}
+
+func TestDenyByDefault(t *testing.T) {
+	st, px := harness(t)
+	resp, err := client(px).Get("http://1.1.1.1/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Fatalf("unregistered source: status %d, want 403", resp.StatusCode)
+	}
+	if evs := st.Events("unregistered", 0); len(evs) != 1 || evs[0].Decision != "blocked" {
+		t.Fatalf("want 1 blocked event, got %+v", evs)
+	}
+}
+
+func TestPolicyAndPrivate(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "hello") }))
+	defer up.Close()
+	upPort := up.Listener.Addr().(*net.TCPAddr).Port
+	st, px := harness(t)
+	st.Register("127.0.0.1", Policy{Sandbox: "sbx-1", Allow: []string{fmt.Sprintf("127.0.0.1:%d", upPort)}})
+	c := client(px)
+	get := func(u string) int {
+		resp, err := c.Get(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	// On the allowlist, but loopback: private addresses are refused whatever the policy says.
+	if code := get(up.URL); code != 403 {
+		t.Fatalf("allowlisted loopback: %d, want 403", code)
+	}
+	if code := get("http://169.254.169.254/latest/meta-data/"); code != 403 {
+		t.Fatalf("metadata: %d, want 403", code)
+	}
+	if code := get("http://1.1.1.1/"); code != 403 {
+		t.Fatalf("not allowlisted: %d, want 403", code)
+	}
+	evs := st.Events("sbx-1", 0)
+	if len(evs) != 3 || !strings.Contains(evs[0].Reason, "private") || evs[2].Reason != "not on the allowlist" {
+		t.Fatalf("events: %+v", evs)
+	}
+	if got := st.Events("sbx-1", 2); len(got) != 1 || got[0].Seq != 3 {
+		t.Fatalf("after=2: %+v", got)
+	}
+}
+
+func TestLearnModeAndTunnelAndRevoke(t *testing.T) {
+	block := make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			w.Write([]byte("."))
+			w.(http.Flusher).Flush()
+			<-block
+		}
+		io.WriteString(w, "hello")
+	}))
+	defer up.Close()
+	defer close(block)
+	port := up.Listener.Addr().(*net.TCPAddr).Port
+	st, px := harness(t, "127.0.0.1")
+	st.Register("127.0.0.1", Policy{Sandbox: "sbx-2", Mode: "learn"})
+
+	// Learn mode: not allowlisted, so it's let through but marked "learned".
+	resp, err := client(px).Get(up.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(b) != "hello" {
+		t.Fatalf("learn mode body %q", b)
+	}
+	// CONNECT tunnel, held open, then revoked.
+	conn, err := net.Dial("tcp", px.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(conn, "CONNECT 127.0.0.1:%d HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n", port, port)
+	br := bufio.NewReader(conn)
+	line, _ := br.ReadString('\n')
+	if !strings.Contains(line, "200") {
+		t.Fatalf("CONNECT: %q", line)
+	}
+	br.ReadString('\n')
+	fmt.Fprintf(conn, "GET /slow HTTP/1.1\r\nHost: x\r\n\r\n")
+	for { // read until the first body byte arrives, so the tunnel is live
+		l, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l == "\r\n" {
+			break
+		}
+	}
+	if n, ok := st.Revoke("127.0.0.1"); !ok || n != 2 {
+		t.Fatalf("revoke closed %d (found %v), want 2 (client+upstream)", n, ok)
+	}
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.ReadAll(br); err != nil {
+		t.Fatalf("tunnel not cut by revoke: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	var evs []Event
+	for time.Now().Before(deadline) {
+		if evs = st.Events("sbx-2", 0); len(evs) == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(evs) != 2 || evs[0].Decision != "learned" || evs[1].TLS != "tunnel" || evs[1].Reason != "revoked" {
+		t.Fatalf("events: %+v", evs)
+	}
+	// After revoke the source is unregistered again.
+	resp, err = client(px).Get(up.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Fatalf("after revoke: %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestAdminAuth(t *testing.T) {
+	st, _ := harness(t)
+	h := adminRoutes(st, "0123456789abcdef")
+	req := httptest.NewRequest("PUT", "/v1/sandboxes/10.0.0.5", strings.NewReader(`{"sandbox":"s"}`))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Fatalf("no token: %d", rec.Code)
+	}
+	req = httptest.NewRequest("PUT", "/v1/sandboxes/10.0.0.5", strings.NewReader(`{"sandbox":"s","mode":"open"}`))
+	req.Header.Set("Authorization", "Bearer 0123456789abcdef")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 400 {
+		t.Fatalf("bad mode: %d", rec.Code)
+	}
+}

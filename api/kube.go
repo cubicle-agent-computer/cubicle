@@ -100,6 +100,10 @@ func (k Kube) WaitIsolated(ctx context.Context, pod string) error {
 	return fmt.Errorf("network deny not in force on %s after 30s", pod)
 }
 
+func (k Kube) PodIP(ctx context.Context, pod string) (string, error) {
+	return k.get(ctx, "get", "pod", pod, "-o", "jsonpath={.status.podIP}")
+}
+
 func (k Kube) Exec(ctx context.Context, pod, cmd string) (ExecResult, error) {
 	return k.run(ctx, nil, "exec", pod, "--", "sh", "-c", cmd)
 }

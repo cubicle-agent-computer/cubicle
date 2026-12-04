@@ -8,6 +8,7 @@ source scripts/lib.sh
 PORT=${PORT:-8787}; URL=http://127.0.0.1:$PORT
 export CUBICLE_API_KEY=e2e-$RANDOM$RANDOM CUBICLE_ADDR=127.0.0.1:$PORT
 (cd api && go build -o ../.cache/cubicle-api .)
+egress_env
 .cache/cubicle-api >.cache/api-e2e.log 2>&1 & API_PID=$!
 trap 'kill $API_PID 2>/dev/null' EXIT
 for _ in $(seq 1 50); do curl -sf "$URL/healthz" >/dev/null && break; sleep 0.1; done
@@ -25,11 +26,12 @@ ready=$(echo "$out" | j "['ready_ms']"); claim=$(echo "$out" | j "['claim_ms']")
 echo "  create      ${ready} ms to isolated hand-out (claim ${claim} ms)"
 [ "$ready" -lt 2000 ] || fail "warm start ${ready} ms, want < 2000"
 
-probe=$(printf '%s' "$PROBE_TCP" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
-api=$(api_ip)
-code=$(c -X POST "$URL/sandboxes/$ID/exec" -d "{\"cmd\": \"python3 -c $(printf %q "$PROBE_TCP") $api 443\"}" | j "['exit_code']")
-[ "$code" != 0 ] || fail "sandbox reached the Kubernetes API right after hand-out"
-echo "  isolation   Kubernetes API unreachable at hand-out"
+# The probe goes in as a file (guest sh is dash; bash $'..' quoting would make it a no-op).
+printf '%s' "$PROBE_TCP" | c -X PUT --data-binary @- "$URL/sandboxes/$ID/files?path=/tmp/probe_tcp.py" >/dev/null
+tcp() { c -X POST "$URL/sandboxes/$ID/exec" -d "{\"cmd\": \"python3 /tmp/probe_tcp.py $1 $2\"}" | j "['exit_code']"; }
+[ "$(tcp "$(api_ip)" 443)" = 1 ] || fail "sandbox reached the Kubernetes API right after hand-out"
+[ "$(tcp 10.96.0.100 3128)" = 0 ] || fail "probe control: the egress proxy port should be reachable"
+echo "  isolation   Kubernetes API unreachable at hand-out (control: proxy port reachable)"
 
 out=$(c -X POST "$URL/sandboxes/$ID/exec" -d '{"cmd": "python3 -c \"print(2+2)\""}')
 [ "$(echo "$out" | j "['stdout'].strip()")" = 4 ] || fail "exec: $out"

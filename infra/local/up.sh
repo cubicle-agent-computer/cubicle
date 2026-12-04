@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Create a FRESH local cluster: kind + gVisor (RuntimeClass "sandbox-local") + agent-sandbox controller.
+# Create a FRESH local cluster: kind + gVisor (RuntimeClass "sandbox-local") + agent-sandbox controller
+# + the egress proxy.
 # Uses its own kubeconfig (.cache/kubeconfig), so ~/.kube/config is never touched.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -51,5 +52,7 @@ kubectl apply -f infra/local/sandbox-policy.yaml
 # 5. agent-sandbox controller.
 kubectl apply --server-side -f "$AS" >/dev/null
 kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=300s
+# 6. Egress proxy (the only exit), then the warm pool.
+infra/local/egress.sh
 kubectl apply -f infra/local/sandbox-pool.yaml
 echo "up: cluster '$CLUSTER' ready (KUBECONFIG=$KUBECONFIG)"

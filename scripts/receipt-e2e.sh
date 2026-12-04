@@ -5,10 +5,12 @@
 #  - completeness: 20 parallel execs -> exactly 20 more exec events, hash chain intact
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib.sh
 PORT=${PORT:-8789}; URL=http://127.0.0.1:$PORT
 AUD=$(mktemp -d)
 export CUBICLE_API_KEY=e2e-$RANDOM$RANDOM CUBICLE_ADDR=127.0.0.1:$PORT CUBICLE_AUDIT_DIR=$AUD
 (cd api && go build -o ../.cache/cubicle-api . && go build -o ../.cache/cubicle-receipt ./cmd/receipt)
+egress_env
 .cache/cubicle-api >.cache/receipt-e2e.log 2>&1 & API_PID=$!
 trap 'kill $API_PID 2>/dev/null; rm -rf "$AUD"' EXIT
 for _ in $(seq 1 50); do curl -sf "$URL/healthz" >/dev/null && break; sleep 0.1; done

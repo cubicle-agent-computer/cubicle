@@ -16,17 +16,22 @@ import (
 	"time"
 
 	"github.com/DattDixit/cubicle/api/audit"
+	"github.com/DattDixit/cubicle/api/learn"
 	"github.com/DattDixit/cubicle/api/receipt"
 )
 
 type Server struct {
-	kube Kube
-	key  string
-	rec  *audit.Recorder
-	mu   sync.Mutex
-	pods map[string]string              // sandbox id -> pod
-	snap map[string]map[string]FileInfo // sandbox id -> last file snapshot
-	smu  map[string]*sync.Mutex         // per-sandbox: serialises snapshot diffs
+	kube   Kube
+	key    string
+	rec    *audit.Recorder
+	mu     sync.Mutex
+	pods   map[string]string              // sandbox id -> pod
+	snap   map[string]map[string]FileInfo // sandbox id -> last file snapshot
+	smu    map[string]*sync.Mutex         // per-sandbox: serialises snapshot diffs
+	ips    map[string]string              // sandbox id -> pod IP (the proxy's identity for it)
+	egress *Egress
+	nmu    sync.Mutex     // serialises network-event pulls
+	netSeq map[string]int // sandbox id -> last proxy event seq recorded
 }
 
 func main() {
@@ -47,8 +52,15 @@ func main() {
 		log.Fatal(err)
 	}
 	s := &Server{kube: Kube{Namespace: "cubicle-sandboxes", Pool: "python-pool"}, key: key, rec: rec,
-		pods: map[string]string{}, snap: map[string]map[string]FileInfo{}, smu: map[string]*sync.Mutex{}}
+		pods: map[string]string{}, snap: map[string]map[string]FileInfo{}, smu: map[string]*sync.Mutex{},
+		ips: map[string]string{}, netSeq: map[string]int{},
+		egress: &Egress{URL: os.Getenv("CUBICLE_EGRESS_URL"), Token: os.Getenv("CUBICLE_EGRESS_TOKEN")}}
 	log.Printf("audit log dir %s", dir)
+	if s.egress.Enabled() {
+		log.Printf("egress proxy admin %s", s.egress.URL)
+	} else {
+		log.Printf("no egress proxy configured: sandboxes get no network")
+	}
 	log.Printf("cubicle api listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, s.routes()))
 }
@@ -61,6 +73,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("GET /sandboxes/{id}/files", s.readFile)
 	m.HandleFunc("DELETE /sandboxes/{id}", s.destroy)
 	m.HandleFunc("GET /sandboxes/{id}/receipt", s.receipt)
+	m.HandleFunc("GET /sandboxes/{id}/policy", s.policy)
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	return s.auth(m)
 }
@@ -96,7 +109,31 @@ func (s *Server) pod(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return p, ok
 }
 
+// createReq is the optional body of POST /sandboxes: the sandbox's egress policy.
+type createReq struct {
+	Mode  string   `json:"mode"`  // enforce (default) | learn
+	Allow []string `json:"allow"` // hosts the agent may reach through the proxy
+}
+
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
+	var req createReq
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			reply(w, http.StatusBadRequest, map[string]string{"error": "body must be JSON: {\"mode\", \"allow\"}"})
+			return
+		}
+	}
+	if req.Mode == "" {
+		req.Mode = "enforce"
+	}
+	if req.Mode != "enforce" && req.Mode != "learn" {
+		reply(w, http.StatusBadRequest, map[string]string{"error": "mode must be enforce or learn"})
+		return
+	}
+	if (req.Mode == "learn" || len(req.Allow) > 0) && !s.egress.Enabled() {
+		reply(w, http.StatusBadRequest, map[string]string{"error": "no egress proxy configured; sandboxes have no network"})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
 	b := make([]byte, 4)
@@ -121,12 +158,24 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
+	ip := ""
+	if s.egress.Enabled() {
+		if ip, err = s.kube.PodIP(ctx, pod); err == nil {
+			err = s.egress.Register(ctx, ip, EgressPolicy{Sandbox: id, Mode: req.Mode, Allow: req.Allow})
+		}
+		if err != nil {
+			s.kube.Release(context.Background(), id)
+			fail(w, http.StatusBadGateway, err)
+			return
+		}
+	}
 	s.mu.Lock()
-	s.pods[id], s.snap[id], s.smu[id] = pod, base, &sync.Mutex{}
+	s.pods[id], s.snap[id], s.smu[id], s.ips[id] = pod, base, &sync.Mutex{}, ip
 	s.mu.Unlock()
-	s.rec.Record(id, audit.Event{Type: "session_start", Time: start.UTC()})
+	s.rec.Record(id, audit.Event{Type: "session_start", Time: start.UTC(), Mode: req.Mode, Allow: req.Allow})
 	reply(w, http.StatusCreated, map[string]any{
 		"id": id, "claim_ms": claimed.Milliseconds(), "ready_ms": time.Since(start).Milliseconds(),
+		"egress": map[string]any{"enabled": s.egress.Enabled(), "mode": req.Mode, "allow": req.Allow},
 	})
 }
 
@@ -162,6 +211,7 @@ func (s *Server) exec(w http.ResponseWriter, r *http.Request) {
 		seq = evs[0].Seq
 	}
 	s.recordFileChanges(r.PathValue("id"), pod, seq)
+	s.recordNetwork(r.PathValue("id"))
 	reply(w, http.StatusOK, res)
 }
 
@@ -198,6 +248,17 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	s.recordNetwork(id)
+	s.mu.Lock()
+	ip := s.ips[id]
+	s.mu.Unlock()
+	if ip != "" { // cut its network first, so a reused pod IP never inherits the policy
+		if _, err := s.egress.Revoke(r.Context(), ip); err != nil {
+			fail(w, http.StatusBadGateway, err)
+			return
+		}
+		s.recordNetwork(id) // connections the revoke just closed
+	}
 	if err := s.kube.Release(r.Context(), id); err != nil {
 		fail(w, http.StatusBadGateway, err)
 		return
@@ -206,6 +267,7 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 	delete(s.pods, id)
 	delete(s.snap, id)
 	delete(s.smu, id)
+	delete(s.ips, id)
 	s.mu.Unlock()
 	s.rec.Record(id, audit.Event{Type: "session_end"})
 	w.WriteHeader(http.StatusNoContent)
@@ -257,8 +319,38 @@ func (s *Server) recordFileChanges(id, pod string, execSeq int) {
 	}
 }
 
+// recordNetwork pulls the sandbox's new connection events from the proxy into its audit log.
+func (s *Server) recordNetwork(id string) {
+	if !s.egress.Enabled() {
+		return
+	}
+	s.nmu.Lock()
+	defer s.nmu.Unlock()
+	evs, seq, err := s.egress.Events(context.Background(), id, s.netSeq[id])
+	if err != nil {
+		log.Printf("egress events %s: %v", id, err)
+		return
+	}
+	if len(evs) > 0 {
+		s.rec.Record(id, evs...)
+		s.netSeq[id] = seq
+	}
+}
+
+// policy proposes an allowlist from what the sandbox tried to reach (Learning mode).
+func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
+	s.recordNetwork(r.PathValue("id"))
+	evs, err := audit.Read(s.rec.Path(r.PathValue("id")))
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	reply(w, http.StatusOK, learn.Propose(evs))
+}
+
 // receipt works after destroy too: it reads the sandbox's audit log, not the pod.
 func (s *Server) receipt(w http.ResponseWriter, r *http.Request) {
+	s.recordNetwork(r.PathValue("id"))
 	evs, err := audit.Read(s.rec.Path(r.PathValue("id")))
 	if err != nil {
 		fail(w, http.StatusNotFound, err)

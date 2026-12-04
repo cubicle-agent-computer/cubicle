@@ -1,5 +1,5 @@
 # Sandboxes live in their own namespace with no network in or out by default.
-# The egress proxy (week 5) will be the only allowed exit.
+# The egress proxy (egress.yaml) is the only allowed exit.
 apiVersion: v1
 kind: Namespace
 metadata:

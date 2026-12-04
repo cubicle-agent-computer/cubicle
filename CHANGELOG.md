@@ -2,6 +2,20 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.8.0 (4 Dec 2026)
+- **Egress proxy** (`proxy/`, Go with no dependencies, a static binary on a `scratch` image): the only exit from `cubicle-sandboxes`. Sandboxes reach it at the fixed ClusterIP `10.96.0.100:3128` and still have no DNS. It's default-deny, with a per-sandbox allowlist keyed by the pod IP the control API registers. It handles CONNECT tunnels (HTTPS end to end) and plain HTTP.
+  - Private, loopback, link-local, CGNAT and reserved addresses are refused even when allowlisted. The proxy resolves DNS itself and dials the exact address it checked, so DNS rebinding can't steer it inside.
+  - The admin API (register, revoke, events) is token-protected on a NodePort that sandboxes can't reach.
+- **Network events in the recorder:** the API pulls every attempt (host, port, decision, reason, bytes, duration) into the hash-chained audit log after each command, before each receipt, and on destroy. Destroy revokes the proxy policy before releasing the pod, so a reused pod IP never inherits a policy.
+- **Receipts:** a network section (reached, learned, blocked). Any blocked attempt makes the receipt FLAGGED.
+- **Learning mode v0:** `"mode": "learn"` lets public traffic through and records it. `GET /sandboxes/{id}/policy` and `cmd/policy` (across many logs) propose an allowlist for a person to approve. Private addresses are still refused and listed separately.
+- **Fixed:** the api-e2e isolation probe was a no-op (bash `$'..'` quoting under the guest's `dash`), so it couldn't fail. It now runs from a file, needs exit code 1, and has a positive control.
+- **Checks:**
+  - `make unit` adds proxy tests (allowlist matching, private ranges, deny by default, learn mode, CONNECT tunnel cut by revoke, admin auth) under `-race`.
+  - New `make egress-e2e`: allowlisted HTTP and HTTPS work, non-allowlisted, Kubernetes API and IMDS are refused even when allowlisted, direct egress stays blocked, a real `pip download` from PyPI works through the allowlist, Learning mode proposes the right host, and the receipt is FLAGGED with the blocked hosts listed.
+  - Escape suite E16–E18: the proxy refuses an unregistered sandbox, and its admin port and NodePort are unreachable. With an allow-all egress policy applied, E13–E15 and E17–E18 fail as they should.
+  - `make check` passes on a fresh cluster.
+
 ## v0.7.0 (4 Dec 2026)
 - **Interview prototypes, generated from real recordings** (`make demo`, `scripts/demo-artifacts.sh`):
   - `cmd/replay`: a self-contained HTML timeline of a session (commands, checks, file changes, the verdict and the agent's claim). It works in light and dark mode.

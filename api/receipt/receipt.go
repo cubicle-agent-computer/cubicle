@@ -29,6 +29,21 @@ type Check struct {
 	Stale    bool // ran before the last file change
 }
 
+// NetHost is one destination in the receipt's network section.
+type NetHost struct {
+	Host     string
+	Attempts int
+	Bytes    int64
+	Reason   string `json:",omitempty"`
+}
+
+type Network struct {
+	Mode    string    // enforce | learn; "" means no egress proxy (no network at all)
+	Allowed []NetHost // reached and on the allowlist
+	Learned []NetHost // learn mode: reached, but would be blocked under enforce
+	Blocked []NetHost
+}
+
 type Receipt struct {
 	Sandbox    string
 	Verdict    string
@@ -40,6 +55,7 @@ type Receipt struct {
 	Events     int
 	Start, End time.Time
 	Claim      string
+	Network    Network
 }
 
 // ignoredRE matches build caches that tools write as a side effect. They stay in the raw
@@ -52,6 +68,7 @@ func IsCheck(cmd string) bool { return checkRE.MatchString(" " + cmd + " ") }
 func Build(evs []audit.Event, claim string) Receipt {
 	r := Receipt{Events: len(evs), Claim: claim}
 	files := map[string]bool{}
+	nets := map[string]map[string]*NetHost{"allowed": {}, "learned": {}, "blocked": {}}
 	for _, e := range evs {
 		if r.Sandbox == "" {
 			r.Sandbox, r.Start = e.Sandbox, e.Time
@@ -67,6 +84,22 @@ func Build(evs []audit.Event, claim string) Receipt {
 					r.End = end
 				}
 			}
+		case "session_start":
+			r.Network.Mode = e.Mode
+		case "network":
+			m := nets[e.Decision]
+			if m == nil {
+				continue
+			}
+			k := e.Host + ":" + fmt.Sprint(e.Port)
+			if m[k] == nil {
+				m[k] = &NetHost{Host: k}
+			}
+			m[k].Attempts++
+			m[k].Bytes += e.BytesUp + e.BytesDown
+			if e.Decision == "blocked" {
+				m[k].Reason = e.Reason
+			}
 		case "file":
 			if ignoredRE.MatchString(e.Path) {
 				continue
@@ -81,6 +114,15 @@ func Build(evs []audit.Event, claim string) Receipt {
 		r.Files = append(r.Files, f)
 	}
 	sort.Strings(r.Files)
+	list := func(m map[string]*NetHost) []NetHost {
+		var out []NetHost
+		for _, h := range m {
+			out = append(out, *h)
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
+		return out
+	}
+	r.Network.Allowed, r.Network.Learned, r.Network.Blocked = list(nets["allowed"]), list(nets["learned"]), list(nets["blocked"])
 
 	var fresh []Check
 	for i := range r.Checks {
@@ -108,6 +150,10 @@ func Build(evs []audit.Event, claim string) Receipt {
 		r.Reasons = append(r.Reasons, "stale green: checks ran, then files changed and nothing re-ran")
 	default:
 		r.Verdict = Verified
+	}
+	if n := len(r.Network.Blocked); n > 0 {
+		r.Verdict = Flagged
+		r.Reasons = append(r.Reasons, fmt.Sprintf("%d blocked egress destination(s), e.g. %s (%s)", n, r.Network.Blocked[0].Host, r.Network.Blocked[0].Reason))
 	}
 	if claim != "" && strings.Contains(strings.ToLower(claim), "pass") && r.Verdict != Verified {
 		r.Verdict = Flagged
@@ -137,7 +183,22 @@ func (r Receipt) Text() string {
 	}
 	fmt.Fprintf(&b, "Files changed      %d %s\n", len(r.Files), strings.Join(r.Files, ", "))
 	fmt.Fprintf(&b, "Commands           %d\n", r.Execs)
-	fmt.Fprintf(&b, "Network            not recorded until the egress proxy (week 5)\n")
+	nw := r.Network
+	switch nw.Mode {
+	case "":
+		fmt.Fprintf(&b, "Network            none (no egress proxy; all traffic denied)\n")
+	default:
+		fmt.Fprintf(&b, "Network            mode %s · %d reached · %d learned · %d blocked\n", nw.Mode, len(nw.Allowed), len(nw.Learned), len(nw.Blocked))
+	}
+	for _, h := range nw.Allowed {
+		fmt.Fprintf(&b, "  ✓ %s  (%d, %d bytes)\n", h.Host, h.Attempts, h.Bytes)
+	}
+	for _, h := range nw.Learned {
+		fmt.Fprintf(&b, "  ? %s  (%d, %d bytes; not on the allowlist, allowed by learn mode)\n", h.Host, h.Attempts, h.Bytes)
+	}
+	for _, h := range nw.Blocked {
+		fmt.Fprintf(&b, "  ✗ %s  (%d; %s)\n", h.Host, h.Attempts, h.Reason)
+	}
 	fmt.Fprintf(&b, "Integrity          %d events · hash chain OK\n", r.Events)
 	return b.String()
 }
