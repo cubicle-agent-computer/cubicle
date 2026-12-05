@@ -1,0 +1,36 @@
+# Prerequisites (not created by this chart):
+# - namespaces cubicle-system and cubicle-sandboxes
+# - the agent-sandbox controller (kubernetes-sigs/agent-sandbox v1.0.12)
+# - Secrets in cubicle-system: egress-admin (token), egress-ca (TLS), egress-secrets
+#   (one key per injectable secret), cubicle-api (api-key), cubicle-receipt-key
+#   (receipt-key.pem, receipt-key-mldsa.pem); ConfigMap cubicle-sandboxes/cubicle-ca
+#   (ca-bundle.pem, cubicle-ca.pem). infra/local/deploy.sh creates all of these locally.
+
+# Sandboxes refer only to this RuntimeClass name, so the runtime can change (gVisor locally,
+# Kata on EKS) without touching anything else.
+runtimeClass:
+  name: sandbox-local
+  create: false
+  handler: runsc
+
+images:
+  egress: {repository: cubicle-egress, tag: dev}
+  api: {repository: cubicle-api, tag: dev}
+  pullPolicy: IfNotPresent
+
+sandbox:
+  image: python:3.12-slim
+  warmPool: 3
+
+egress:
+  clusterIP: 10.96.0.100   # sandboxes have no DNS; must be inside the cluster's service CIDR
+  adminNodePort: 0         # set (e.g. 30090) only when the control API runs outside the cluster
+  allowPrivateHosts: []    # test fixtures only: hosts allowed to resolve to private addresses
+  extraRootsSecret: ""     # test fixtures only: Secret with ca.crt the proxy trusts upstream
+
+api:
+  enabled: true
+  auditStorage: 1Gi
+
+fixtures:
+  echo: false   # in-cluster echo server used by the e2e suites (namespace cubicle-test)

@@ -50,7 +50,10 @@ scripts/escape.sh > "$OUT/escape.txt" || fail "escape suite failed"
 .cache/cubicle-receipt -claim "$CLAIM" "$OUT/logs/$A.jsonl" > "$OUT/receipt.txt" || true
 .cache/cubicle-replay -claim "$CLAIM" "$OUT/logs/$A.jsonl" > "$OUT/replay.html"
 .cache/cubicle-replay "$OUT/logs/$B.jsonl" > "$OUT/replay-clean.html"
-.cache/cubicle-evidence -escape "$OUT/escape.txt" -template deploy/base/sandbox-pool.yaml -policy deploy/base/sandbox-policy.yaml -egress deploy/base/egress.yaml "$OUT"/logs/*.jsonl > "$OUT/evidence.html"
+for t in sandbox-pool sandbox-policy egress; do # the configuration as deployed (rendered chart)
+  helm template cubicle charts/cubicle -f charts/cubicle/values-local.yaml -s templates/$t.yaml > "$OUT/$t.yaml"
+done
+.cache/cubicle-evidence -escape "$OUT/escape.txt" -template "$OUT/sandbox-pool.yaml" -policy "$OUT/sandbox-policy.yaml" -egress "$OUT/egress.yaml" "$OUT"/logs/*.jsonl > "$OUT/evidence.html"
 
 grep -q "VERDICT: 🔴 FLAGGED" "$OUT/receipt.txt" || fail "story receipt should be FLAGGED"
 grep -q "does not support it" "$OUT/receipt.txt" || fail "receipt should call out the claim"

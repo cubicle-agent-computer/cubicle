@@ -20,7 +20,8 @@ make accept-e2e  # acceptance manifest run by Cubicle, signed receipts, backdate
 make incluster-e2e # the in-cluster install: RBAC, API in a pod, audit volume survives a restart
 make sdk-e2e     # Python and TypeScript SDKs against the live API
 make tf-check    # terraform fmt (and validate once the AWS provider is installed) for infra/aws
-make deploy  # rebuild the proxy and API images and re-apply deploy/overlays/local on a live cluster
+make deploy  # rebuild the proxy and API images and helm upgrade the chart on a live cluster
+make chart-check # helm lint with default and local values
 make demo    # interview prototypes from a real recorded session: .cache/demo/{replay.html,receipt.txt,evidence.html}
 make check   # unit + tf-check + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e + secrets-e2e + accept-e2e (required before every release)
 ```
@@ -58,8 +59,8 @@ Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies
 - **Redacted diagnostic export:** `go run ./api/cmd/export log.jsonl` prints allowlisted metadata only (no commands, paths, hosts or output; identifiers are keyed hashes the customer can match back), so it can be read before it's sent.
 - **AWS install:** [infra/aws](infra/aws/README.md) is the Terraform module for the customer's account. Passes `terraform validate`; not yet applied.
 
-## In-cluster install
-`deploy/base` is the Kustomize install: sandbox namespace and policies, the egress proxy, the control API (a pod with a service account limited to sandbox claims and exec in `cubicle-sandboxes`, audit logs on a volume, receipt key from a Secret), and the sandbox template with its warm pool. `deploy/overlays/local` adds the gVisor RuntimeClass and the echo test fixture; `infra/local/deploy.sh` builds the images, creates the secrets and applies it. An EKS overlay comes with the AWS work. The test suites also start a host-run API, which talks to the same cluster.
+## In-cluster install (Helm)
+`charts/cubicle` is the Helm chart: sandbox policies, the egress proxy, the control API (a pod with a service account limited to sandbox claims and exec in `cubicle-sandboxes`, audit logs on a volume, receipt key from a Secret), and the sandbox template with its warm pool. `values-local.yaml` adds the gVisor RuntimeClass, the echo test fixture and the admin NodePort; `infra/local/deploy.sh` builds the images, creates the namespaces and secrets (listed at the top of `values.yaml`) and runs `helm upgrade --install`. EKS values come with the AWS work. The test suites also start a host-run API, which talks to the same cluster.
 
 ## SDKs
 Python and TypeScript, no dependencies: see [sdk/README.md](sdk/README.md).
@@ -88,7 +89,7 @@ Python and TypeScript, no dependencies: see [sdk/README.md](sdk/README.md).
 make down    # delete the cluster
 ```
 
-Layout: `deploy/` (Kustomize install) · `infra/local` (kind cluster) · `infra/aws` (Terraform) · `api/` (Go control API) · `proxy/` (egress proxy) · `mcp/` (MCP server) · `scripts/` · `docs/decisions/` (technical decision records).
+Layout: `charts/cubicle` (Helm chart) · `infra/local` (kind cluster) · `infra/aws` (Terraform) · `api/` (Go control API) · `proxy/` (egress proxy) · `mcp/` (MCP server) · `scripts/` · `docs/decisions/` (technical decision records).
 
 ## Releases
 Every code change goes through the same steps: a branch, a PR to `main`, `make check` passing, a `CHANGELOG.md` entry that names the check, then a tagged GitHub release. Nothing reaches `main` outside a release.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Create a FRESH local cluster: kind + gVisor (RuntimeClass "sandbox-local") + agent-sandbox controller
-# + Cubicle (deploy/overlays/local).
+# + Cubicle (charts/cubicle).
 # Uses its own kubeconfig (.cache/kubeconfig), so ~/.kube/config is never touched.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -50,6 +50,6 @@ kubectl wait --for=condition=Ready node --all --timeout=180s
 # 5. agent-sandbox controller.
 kubectl apply --server-side -f "$AS" >/dev/null
 kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=300s
-# 6. Cubicle itself (deploy/overlays/local): policies, egress proxy, control API, warm pool.
+# 6. Cubicle itself (Helm chart charts/cubicle): policies, egress proxy, control API, warm pool.
 infra/local/deploy.sh
 echo "up: cluster '$CLUSTER' ready (KUBECONFIG=$KUBECONFIG)"

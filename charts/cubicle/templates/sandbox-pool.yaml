@@ -1,4 +1,4 @@
-# Hardened "python" template and a warm pool of 3. The network is left to the namespace
+# Hardened "python" template and its warm pool. The network is left to the namespace
 # default-deny plus the egress-proxy allowance (sandbox-policy.yaml, egress.yaml).
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
@@ -9,7 +9,7 @@ spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
     spec:
-      runtimeClassName: sandbox-local
+      runtimeClassName: {{ .Values.runtimeClass.name }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:
@@ -20,13 +20,13 @@ spec:
       volumes: [{name: cubicle-ca, configMap: {name: cubicle-ca}}]
       containers:
       - name: main
-        image: python:3.12-slim
+        image: {{ .Values.sandbox.image }}
         command: ["sleep", "infinity"]
         env: # the egress proxy, by fixed ClusterIP (sandboxes have no DNS)
-        - {name: HTTPS_PROXY, value: "http://10.96.0.100:3128"}
-        - {name: HTTP_PROXY, value: "http://10.96.0.100:3128"}
-        - {name: https_proxy, value: "http://10.96.0.100:3128"}
-        - {name: http_proxy, value: "http://10.96.0.100:3128"}
+        - {name: HTTPS_PROXY, value: "http://{{ .Values.egress.clusterIP }}:3128"}
+        - {name: HTTP_PROXY, value: "http://{{ .Values.egress.clusterIP }}:3128"}
+        - {name: https_proxy, value: "http://{{ .Values.egress.clusterIP }}:3128"}
+        - {name: http_proxy, value: "http://{{ .Values.egress.clusterIP }}:3128"}
         # Trust: public roots + the Cubicle egress CA (used only for hosts with a secret grant)
         - {name: SSL_CERT_FILE, value: /etc/cubicle/ca-bundle.pem}
         - {name: REQUESTS_CA_BUNDLE, value: /etc/cubicle/ca-bundle.pem}
@@ -45,5 +45,5 @@ metadata:
   name: python-pool
   namespace: cubicle-sandboxes
 spec:
-  replicas: 3
+  replicas: {{ .Values.sandbox.warmPool }}
   sandboxTemplateRef: {name: python}

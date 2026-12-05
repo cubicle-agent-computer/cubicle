@@ -1,0 +1,4 @@
+Cubicle {{ .Chart.AppVersion }} installed.
+- Control API: service cubicle-api.cubicle-system:8787 (X-API-Key from Secret cubicle-api)
+- Receipt public keys: GET /receipt-key.pem (P-384 + ML-DSA-65). Pin them in your CI.
+- Warm pool: {{ .Values.sandbox.warmPool }} sandboxes on RuntimeClass {{ .Values.runtimeClass.name }}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the egress proxy and control API images, load them into kind, create the secrets,
-# and apply deploy/overlays/local (the in-cluster install). Run by up.sh; safe to rerun on a
+# and install the Helm chart (charts/cubicle with values-local.yaml). Run by up.sh; safe to rerun on a
 # live cluster after changing proxy/ or api/.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -75,7 +75,7 @@ kubectl -n cubicle-system create secret generic egress-admin --from-file=token=$
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n cubicle-test create secret tls echo-tls --cert=$T/echo.crt --key=$T/echo.key \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-kubectl apply -k deploy/overlays/local >/dev/null
+helm upgrade --install cubicle charts/cubicle -n cubicle-system -f charts/cubicle/values-local.yaml --wait=false >/dev/null
 kubectl -n cubicle-system rollout restart deploy/egress deploy/cubicle-api >/dev/null
 kubectl -n cubicle-test rollout restart deploy/echo >/dev/null
 kubectl -n cubicle-system rollout status deploy/egress --timeout=180s >/dev/null

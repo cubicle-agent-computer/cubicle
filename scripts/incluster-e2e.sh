@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The in-cluster install (deploy/overlays/local): the control API runs as a pod with a
+# The in-cluster install (Helm chart charts/cubicle, local values): the control API runs as a pod with a
 # narrowly scoped service account, reaches the proxy by service name, keeps audit logs on
 # a volume that survives a restart, and signs receipts with its own key.
 set -euo pipefail

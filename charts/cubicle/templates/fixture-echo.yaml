@@ -1,8 +1,4 @@
-# Test fixture (local only): an in-cluster HTTP/HTTPS server the e2e tests can allowlist.
-apiVersion: v1
-kind: Namespace
-metadata: {name: cubicle-test}
----
+{{- if .Values.fixtures.echo }}
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: echo, namespace: cubicle-test}
@@ -16,8 +12,8 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532}
       containers:
       - name: echo
-        image: cubicle-egress:dev
-        imagePullPolicy: Never
+        image: "{{ .Values.images.egress.repository }}:{{ .Values.images.egress.tag }}"
+        imagePullPolicy: {{ .Values.images.pullPolicy }}
         args: ["echo", "-cert=/tls/tls.crt", "-key=/tls/tls.key"]
         volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
         readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 2}
@@ -29,3 +25,4 @@ metadata: {name: echo, namespace: cubicle-test}
 spec:
   selector: {app: echo}
   ports: [{name: http, port: 80, targetPort: 8080}, {name: https, port: 443, targetPort: 8443}]
+{{- end }}

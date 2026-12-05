@@ -1,10 +1,3 @@
-# The egress proxy: the only exit from cubicle-sandboxes (the allow rule is in sandbox-policy.yaml). Sandboxes reach it at a fixed
-# ClusterIP (they have no DNS). The control API registers each sandbox's policy on the
-# admin port (token-protected; NodePort 30090 for an API running outside the cluster; sandboxes can't reach it, see E17 and E18).
-apiVersion: v1
-kind: Namespace
-metadata: {name: cubicle-system}
----
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: egress, namespace: cubicle-system}
@@ -19,9 +12,19 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: egress
-        image: cubicle-egress:dev
-        imagePullPolicy: Never
-        args: ["proxy", "-ca-cert=/ca/tls.crt", "-ca-key=/ca/tls.key", "-secrets-dir=/secrets"]
+        image: "{{ .Values.images.egress.repository }}:{{ .Values.images.egress.tag }}"
+        imagePullPolicy: {{ .Values.images.pullPolicy }}
+        args:
+        - proxy
+        - -ca-cert=/ca/tls.crt
+        - -ca-key=/ca/tls.key
+        - -secrets-dir=/secrets
+        {{- with .Values.egress.allowPrivateHosts }}
+        - -allow-private-host={{ join "," . }}
+        {{- end }}
+        {{- if .Values.egress.extraRootsSecret }}
+        - -extra-roots=/extra-roots/ca.crt
+        {{- end }}
         env:
         - name: CUBICLE_PROXY_TOKEN
           valueFrom: {secretKeyRef: {name: egress-admin, key: token}}
@@ -34,15 +37,21 @@ spec:
         volumeMounts:
         - {name: ca, mountPath: /ca, readOnly: true}
         - {name: secrets, mountPath: /secrets, readOnly: true}
+        {{- if .Values.egress.extraRootsSecret }}
+        - {name: extra-roots, mountPath: /extra-roots, readOnly: true}
+        {{- end }}
       volumes: # secrets: a stand-in for AWS Secrets Manager in the local loop
       - {name: ca, secret: {secretName: egress-ca}}
       - {name: secrets, secret: {secretName: egress-secrets, defaultMode: 0440}}
+      {{- if .Values.egress.extraRootsSecret }}
+      - {name: extra-roots, secret: {secretName: {{ .Values.egress.extraRootsSecret }}}}
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service
 metadata: {name: egress, namespace: cubicle-system}
 spec:
-  clusterIP: 10.96.0.100
+  clusterIP: {{ .Values.egress.clusterIP }}
   selector: {app: cubicle-egress}
   ports: [{name: proxy, port: 3128, targetPort: 3128}]
 ---
@@ -50,6 +59,8 @@ apiVersion: v1
 kind: Service
 metadata: {name: egress-admin, namespace: cubicle-system}
 spec:
+  {{- if .Values.egress.adminNodePort }}
   type: NodePort
+  {{- end }}
   selector: {app: cubicle-egress}
-  ports: [{name: admin, port: 9090, targetPort: 9090, nodePort: 30090}]
+  ports: [{name: admin, port: 9090, targetPort: 9090, {{ if .Values.egress.adminNodePort }}nodePort: {{ .Values.egress.adminNodePort }}{{ end }}}]

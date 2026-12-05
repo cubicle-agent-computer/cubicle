@@ -2,6 +2,15 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.16.0 (5 Dec 2026)
+- **Helm chart** `charts/cubicle` replaces the Kustomize install (`deploy/` is removed). It holds the sandbox policies, the egress proxy, the control API (least-privilege service account, audit volume, both receipt keys from a Secret), the RuntimeClass (optional) and the sandbox template with its warm pool.
+  - `values.yaml` documents the prerequisites (namespaces, the agent-sandbox controller, Secrets). Image, RuntimeClass, warm-pool size, proxy ClusterIP and the admin NodePort are values.
+  - The test-only settings (private-host exception, extra upstream roots, the echo fixture) are off by default and on in `values-local.yaml`.
+- `infra/local/deploy.sh` runs `helm upgrade --install`. Helm v4.3.2 was installed locally from get.helm.sh (checksum verified).
+- The Evidence report's "configuration as deployed" section now comes from the rendered chart.
+- **Checks:** new `make chart-check` (in `make check`) runs `helm lint` with the default and local values. The default render contains no test fixtures, NodePort or RuntimeClass. `make check` passes on a fresh cluster installed by the chart, and `make demo` passes.
+- **Upgrading a cluster from v0.14:** recreate it with `make up`, because Helm won't adopt resources that `kubectl apply -k` created.
+
 ## v0.15.0 (5 Dec 2026)
 - **Post-quantum receipt signatures** (PLAN §4.6 item 3): receipts (format `cubicle.receipt/v2`) carry an ECDSA P-384 signature and an **ML-DSA-65** signature over the same DSSE payload, and the payload lists both. A verifier holding both keys requires both: stripping the ML-DSA signature, corrupting it, or re-signing with ECDSA alone all fail. v1 receipts still verify with an ECDSA-only key.
 - **First dependency:** `github.com/cloudflare/circl` v1.6.5 (with golang.org/x/crypto and x/sys) in the API module only; the proxy and MCP server stay dependency-free. Keys use standard PKCS#8/SPKI encodings.

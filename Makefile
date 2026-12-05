@@ -2,7 +2,7 @@
 export DOCKER_HOST ?= unix:///var/run/docker.sock
 export KUBECONFIG := $(CURDIR)/.cache/kubeconfig
 
-.PHONY: up down deploy incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e tf-check unit demo check
+.PHONY: up down deploy chart-check incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e tf-check unit demo check
 up:
 	infra/local/up.sh
 deploy:
@@ -42,10 +42,13 @@ incluster-e2e:
 demo:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/demo-artifacts.sh
+chart-check:
+	helm lint charts/cubicle
+	helm lint charts/cubicle -f charts/cubicle/values-local.yaml
 tf-check:
 	terraform -chdir=infra/aws fmt -check -recursive
 	@if [ -d infra/aws/.terraform ]; then terraform -chdir=infra/aws validate; else echo "tf-check: validate skipped (run 'terraform -chdir=infra/aws init -backend=false' once to install the AWS provider)"; fi
 unit:
 	cd api && go vet ./... && go test ./...
 	cd proxy && go vet ./... && go test -race ./...
-check: unit tf-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e incluster-e2e
+check: unit tf-check chart-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e incluster-e2e

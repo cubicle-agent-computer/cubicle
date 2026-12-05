@@ -1,0 +1,8 @@
+# kind cluster used by make up / make check.
+runtimeClass: {create: true, handler: runsc}
+images: {pullPolicy: Never}
+egress:
+  adminNodePort: 30090   # the test suites also run a control API on the host
+  allowPrivateHosts: [echo.cubicle-test.svc.cluster.local]
+  extraRootsSecret: test-roots
+fixtures: {echo: true}

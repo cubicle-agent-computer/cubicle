@@ -1,0 +1,7 @@
+apiVersion: v2
+name: cubicle
+description: Cubicle - a company-issued computer for every AI agent. Sandboxes with default-deny egress, injected secrets, a recorder and signed receipts, installed in your own cluster.
+type: application
+version: 0.16.0
+appVersion: "0.16.0"
+kubeVersion: ">=1.30.0-0"
