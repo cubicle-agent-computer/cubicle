@@ -302,6 +302,33 @@ func tlsGroups(t string) map[string]string {
 	return out
 }
 
+// summarizeFiles keeps the text receipt readable: installed packages (~/.local) are
+// counted, not listed, and at most 12 other paths are shown. The JSON keeps every path.
+func summarizeFiles(files []string) string {
+	var shown []string
+	pkgs := 0
+	for _, f := range files {
+		if strings.Contains(f, "/.local/") {
+			pkgs++
+			continue
+		}
+		shown = append(shown, f)
+	}
+	more := ""
+	if len(shown) > 12 {
+		more = fmt.Sprintf(" … and %d more", len(shown)-12)
+		shown = shown[:12]
+	}
+	out := strings.Join(shown, ", ") + more
+	if pkgs > 0 {
+		if out != "" {
+			out += "; "
+		}
+		out += fmt.Sprintf("%d in installed packages (~/.local)", pkgs)
+	}
+	return out
+}
+
 func dedupe(xs []string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -341,7 +368,7 @@ func (r Receipt) Text() string {
 	if !r.LastWrite.IsZero() {
 		fmt.Fprintf(&b, "Last file change   %s\n", r.LastWrite.Format("15:04:05"))
 	}
-	fmt.Fprintf(&b, "Files changed      %d %s\n", len(r.Files), strings.Join(r.Files, ", "))
+	fmt.Fprintf(&b, "Files changed      %d %s\n", len(r.Files), summarizeFiles(r.Files))
 	fmt.Fprintf(&b, "Commands           %d\n", r.Execs)
 	nw := r.Network
 	switch nw.Mode {

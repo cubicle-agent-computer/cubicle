@@ -2,6 +2,13 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.17.1 (5 Dec 2026)
+- **Demo fixes, found while recording:**
+  - **`make api`** (`scripts/run-api.sh`) runs the host API for the demo with the cluster's own kubeconfig, the egress proxy wired in, and the MCP server built. The old `docs/demo.md` steps ran the API from a shell where kubectl pointed at `~/.kube/config` (another cluster), so it timed out. `docs/demo.md` now uses `make api`, and its `kubectl` step sets `KUBECONFIG`.
+  - **`pip install` works in sandboxes.** `HOME` was `/`, which the non-root agent can't write, so pip had nowhere to install. Sandboxes now get a writable `HOME=/home/agent` and a `/workspace` working directory (both size-limited emptyDirs), with `~/.local/bin` on `PATH`.
+  - **Text receipts stay readable:** files under `~/.local` (installed packages) are counted, not listed, and at most 12 other paths are shown. The JSON receipt keeps every path, and installed packages still count as changes.
+- **Checks:** `make egress-e2e` now runs `pip install pytest` through the allowlist and then runs pytest in the sandbox (1 passed). A unit test covers the file summary. `make check` passes.
+
 ## v0.17.0 (5 Dec 2026)
 - **AWS integrations, tested locally at no cost:**
   - `aws/` is a dependency-free client: SigV4 (it passes AWS's published test vectors), S3 (path-style; uploads carry SHA-256 checksums, which Object Lock requires), Secrets Manager, KMS, and STS for IRSA web identity.

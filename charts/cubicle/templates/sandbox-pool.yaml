@@ -17,12 +17,19 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         seccompProfile: {type: RuntimeDefault}
-      volumes: [{name: cubicle-ca, configMap: {name: cubicle-ca}}]
+      volumes:
+      - {name: cubicle-ca, configMap: {name: cubicle-ca}}
+      - {name: home, emptyDir: {sizeLimit: 2Gi}}       # writable HOME: pip --user, caches, dotfiles
+      - {name: workspace, emptyDir: {sizeLimit: 4Gi}}  # the agent's working directory
       containers:
       - name: main
         image: {{ .Values.sandbox.image }}
         command: ["sleep", "infinity"]
-        env: # the egress proxy, by fixed ClusterIP (sandboxes have no DNS)
+        workingDir: /workspace
+        env:
+        - {name: HOME, value: /home/agent}
+        - {name: PATH, value: "/home/agent/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"}
+        # the egress proxy, by fixed ClusterIP (sandboxes have no DNS)
         - {name: HTTPS_PROXY, value: "http://{{ .Values.egress.clusterIP }}:3128"}
         - {name: HTTP_PROXY, value: "http://{{ .Values.egress.clusterIP }}:3128"}
         - {name: https_proxy, value: "http://{{ .Values.egress.clusterIP }}:3128"}
@@ -34,7 +41,10 @@ spec:
         - {name: CURL_CA_BUNDLE, value: /etc/cubicle/ca-bundle.pem}
         - {name: GIT_SSL_CAINFO, value: /etc/cubicle/ca-bundle.pem}
         - {name: NODE_EXTRA_CA_CERTS, value: /etc/cubicle/cubicle-ca.pem}
-        volumeMounts: [{name: cubicle-ca, mountPath: /etc/cubicle, readOnly: true}]
+        volumeMounts:
+        - {name: cubicle-ca, mountPath: /etc/cubicle, readOnly: true}
+        - {name: home, mountPath: /home/agent}
+        - {name: workspace, mountPath: /workspace}
         securityContext:
           allowPrivilegeEscalation: false
           capabilities: {drop: ["ALL"]}

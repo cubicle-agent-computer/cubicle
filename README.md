@@ -8,6 +8,7 @@ Early work in progress. Private until it's released as open source.
 Requires Docker, kind, kubectl and make. `make up` downloads pinned gVisor and agent-sandbox releases, both checksum- or version-pinned.
 
 ```bash
+make api     # run the control API on the host (demo / manual use), wired to the cluster
 make up      # fresh kind cluster + gVisor RuntimeClass "sandbox-local" + agent-sandbox controller
 make smoke   # create a hardened sandbox, prove it's sandboxed and isolated, exec, write/read a file, delete
 make escape  # escape suite: 19 checks (host, cluster, public internet, egress proxy) from inside a sandbox, each with a control that must succeed

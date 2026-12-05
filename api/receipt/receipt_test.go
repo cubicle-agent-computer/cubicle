@@ -147,6 +147,20 @@ func TestKeyExchange(t *testing.T) {
 	}
 }
 
+func TestFilesSummary(t *testing.T) {
+	evs := []audit.Event{file(1, "/workspace/a.py")}
+	for i := 0; i < 300; i++ {
+		evs = append(evs, file(1, fmt.Sprintf("/home/agent/.local/lib/python3.12/site-packages/x/f%d.py", i)))
+	}
+	for i := 0; i < 15; i++ {
+		evs = append(evs, file(1, fmt.Sprintf("/workspace/m%02d.py", i)))
+	}
+	txt := Build(append(evs, ex(2, "pytest", 0)), "").Text()
+	if !strings.Contains(txt, "Files changed      316 ") || !strings.Contains(txt, "… and 4 more; 300 in installed packages (~/.local)") || strings.Contains(txt, "site-packages") {
+		t.Fatalf("summary:\n%s", txt)
+	}
+}
+
 func TestIsCheckNegatives(t *testing.T) {
 	for _, cmd := range []string{"python3 app.py", "echo pytest-like", "cat tsconfig.json", "ls test"} {
 		if IsCheck(cmd) {

@@ -70,10 +70,10 @@ ok "tunnel key exchange" "server X25519MLKEM768 recorded"
 # Internet through the proxy (optional: needs the cluster to have internet).
 out=$(c -X POST "$URL/sandboxes" -d '{"allow": ["pypi.org", "files.pythonhosted.org"]}')
 ID2=$(echo "$out" | j 'd["id"]') || fail "create: $out"; IDS+=("$ID2")
-r=$(run "$ID2" "cd /tmp && pip download --no-deps --no-cache-dir -q -d /tmp/dl six==1.16.0 2>&1 | tail -1; ls /tmp/dl")
-if [[ $r == *six-1.16.0* ]]; then ok "pip download via allowlist (internet)" "six-1.16.0 fetched"
+r=$(run "$ID2" "pip install -q --no-cache-dir pytest 2>&1 | grep -v notice; cd /workspace && printf 'def test_ok():\\n    assert 1\\n' > test_ok.py && pytest -q 2>&1 | tail -1")
+if [[ $r == *"1 passed"* ]]; then ok "pip install pytest + run it (internet)" "1 passed, as the non-root agent"
 elif c "$URL/sandboxes/$ID2/receipt" | grep -q '"Reason":"dial'; then ok "pip download via allowlist (internet)" "SKIP: cluster has no internet"
-else fail "pip through proxy: $r"; fi
+else fail "pip install through the proxy: $r"; fi
 
 # Learning mode: nothing allowlisted, everything public goes through and is recorded.
 out=$(c -X POST "$URL/sandboxes" -d '{"mode": "learn"}')
