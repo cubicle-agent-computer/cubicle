@@ -7,7 +7,7 @@ inputs:
     description: Path to the signed receipt (DSSE envelope JSON, from `accept -o` or `GET /sandboxes/{id}/receipt?format=signed`).
     required: true
   public-key:
-    description: Path to the pinned receipt public-key bundle (PEM, from GET /receipt-key.pem): P-384 plus ML-DSA-65. Both signatures are then required. Keep it in the repo, not fetched at run time.
+    description: "Path to the pinned receipt public-key bundle (PEM, from GET /receipt-key.pem): P-384 plus ML-DSA-65. Both signatures are then required. Keep it in the repo, not fetched at run time."
     required: true
   fail-unless-verified:
     description: Fail this step unless the verdict is VERIFIED.
