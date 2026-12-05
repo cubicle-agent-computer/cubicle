@@ -105,7 +105,10 @@ func (k Kube) PodIP(ctx context.Context, pod string) (string, error) {
 }
 
 func (k Kube) Exec(ctx context.Context, pod, cmd string) (ExecResult, error) {
-	return k.run(ctx, nil, "exec", pod, "--", "sh", "-c", cmd)
+	r, err := k.run(ctx, nil, "exec", pod, "--", "sh", "-c", cmd)
+	// kubectl's own note, not the command's output: the exit code is returned separately.
+	r.Stderr = strings.TrimSuffix(r.Stderr, fmt.Sprintf("command terminated with exit code %d\n", r.ExitCode))
+	return r, err
 }
 
 func (k Kube) WriteFile(ctx context.Context, pod, path string, data io.Reader) (ExecResult, error) {

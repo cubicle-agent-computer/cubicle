@@ -36,6 +36,11 @@ func TestVerdicts(t *testing.T) {
 		{"claim matches", []audit.Event{file(1, "x.js"), ex(2, "npm test", 0)}, "All tests pass", Verified},
 		{"pycache after test is not an edit", []audit.Event{file(1, "a.py"), ex(2, "pytest", 0), file(9, "/tmp/app/__pycache__/a.cpython-312.pyc")}, "", Verified},
 		{"cd && unittest", []audit.Event{file(1, "t.py"), ex(2, "cd /tmp/app && python3 -m unittest -v", 0)}, "", Verified},
+		{"installing pytest is not a check", []audit.Event{file(1, "a.py"), ex(2, "pip install -q pytest", 0)}, "", Unverified},
+		{"piped check proves nothing", []audit.Event{file(1, "a.py"), ex(2, "pytest -q 2>&1 | tail -1", 0)}, "", Unverified},
+		{"piped check, then a real one", []audit.Event{file(1, "a.py"), ex(2, "pytest | tail -1", 0), ex(3, "pytest -q", 0)}, "", Verified},
+		{"pipe into a check is fine", []audit.Event{file(1, "a.py"), ex(2, "cat x | ruff check -", 0)}, "", Verified},
+		{"piped check that still failed", []audit.Event{file(1, "a.py"), ex(2, "pytest | tail -1; exit 1", 1)}, "", Flagged},
 	}
 	for _, c := range cases {
 		if got := Build(c.evs, c.claim).Verdict; got != c.want {
@@ -162,7 +167,8 @@ func TestFilesSummary(t *testing.T) {
 }
 
 func TestIsCheckNegatives(t *testing.T) {
-	for _, cmd := range []string{"python3 app.py", "echo pytest-like", "cat tsconfig.json", "ls test"} {
+	for _, cmd := range []string{"python3 app.py", "echo pytest-like", "cat tsconfig.json", "ls test", "pip install -q pytest",
+		"python3 -m pip install pytest ruff", "npm install jest", "uv pip install mypy", "go install golang.org/x/tools/cmd/goimports"} {
 		if IsCheck(cmd) {
 			t.Errorf("%q should not count as a check", cmd)
 		}

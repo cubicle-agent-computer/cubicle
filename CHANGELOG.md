@@ -2,6 +2,15 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.0 (5 Dec 2026)
+- **`make video`** (`scripts/video/`) records the demo story against the live local stack and renders `.cache/demo/cubicle-demo.mp4` (about 80 s, 1280×720). The agent's steps go through the real MCP server with the same tool calls Claude Code makes, but they are scripted, not chosen by a model, and the video says so. Every output shown is real. The story: a sandbox is handed out; the agent fixes a bug, installs pytest through the allowlist and passes the test; an unchecked edit reintroduces the bug; a script tries to send data out and is blocked; the agent claims "All tests pass"; the receipt is FLAGGED; the customer's acceptance check passes on the fixed code but the blocked attempt stays on the record; the receipt is signed ECDSA + ML-DSA-65; another session is revoked in under 1 ms.
+- **Receipt fixes found while recording:**
+  - `pip install pytest` (and other package installs: npm, uv, go install and so on) no longer counts as running a check.
+  - A check piped into another command (`pytest | tail -1`) no longer counts as passing, because the shell returns the last command's exit code. The receipt marks it "exit code hidden by a pipe", and a receipt with only such checks is UNVERIFIED.
+- **Terraform:** new `secret_recovery_days` variable (default 30). `make tf-local` uses 0, because a destroyed secret otherwise keeps its name reserved and the next apply fails, as it would on AWS.
+- kubectl's own "command terminated with exit code N" line no longer appears in the agent's stderr; the exit code is still returned separately.
+- **Checks:** 7 new receipt unit cases (installs, piped checks). `make check` passes.
+
 ## v0.17.1 (5 Dec 2026)
 - **Demo fixes, found while recording:**
   - **`make api`** (`scripts/run-api.sh`) runs the host API for the demo with the cluster's own kubeconfig, the egress proxy wired in, and the MCP server built. The old `docs/demo.md` steps ran the API from a shell where kubectl pointed at `~/.kube/config` (another cluster), so it timed out. `docs/demo.md` now uses `make api`, and its `kubectl` step sets `KUBECONFIG`.

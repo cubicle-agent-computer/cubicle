@@ -25,6 +25,7 @@ make deploy  # rebuild the proxy and API images and helm upgrade the chart on a 
 make chart-check # helm lint with default and local values
 make aws-e2e     # S3 audit shipping (Object Lock), KMS receipt signing, Secrets Manager injection and rotation, against the local AWS stand-in
 make tf-local    # terraform apply + checks + destroy of infra/aws against the local AWS stand-in
+make video   # a recorded run of the demo story (real outputs, scripted agent steps) as .cache/demo/cubicle-demo.mp4
 make demo    # interview prototypes from a real recorded session: .cache/demo/{replay.html,receipt.txt,evidence.html}
 make check   # unit + tf-check + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e + secrets-e2e + accept-e2e (required before every release)
 ```

@@ -46,6 +46,12 @@ variable "audit_retention_days" {
   default     = 365
 }
 
+variable "secret_recovery_days" {
+  description = "Days a destroyed secret stays recoverable (7-30). 0 deletes at once, so the name can be reused (test installs)."
+  type        = number
+  default     = 30
+}
+
 variable "secrets" {
   description = "Names of the secrets the egress proxy may inject (values are set by the customer, never in Terraform)."
   type        = list(string)

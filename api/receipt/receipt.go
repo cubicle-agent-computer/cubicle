@@ -27,6 +27,7 @@ type Check struct {
 	ExitCode int
 	End      time.Time
 	Stale    bool // ran before the last file change
+	Masked   bool // piped into another command, so its exit code isn't the check's
 }
 
 // NetHost is one destination in the receipt's network section.
@@ -99,7 +100,58 @@ var configRE = regexp.MustCompile(`(^|/)(\.claude|\.cursor|\.codex|\.gemini|\.gi
 
 var ignoredRE = regexp.MustCompile(`(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules/\.cache)(/|$)|\.pyc$`)
 
-func IsCheck(cmd string) bool { return checkRE.MatchString(" " + cmd + " ") }
+// installRE matches package installs ("pip install pytest" installs a check, it doesn't run one).
+var installRE = regexp.MustCompile(`^(sudo\s+)?((python3?\s+-m\s+)?pip3?|uv\s+pip|uv|poetry|npm|pnpm|yarn|bun|cargo|go|apt(-get)?|brew|gem)\s+(install|add|i|get)\b`)
+
+// segments splits a shell command on ; && || and returns the pipelines, each split on |.
+func segments(cmd string) [][]string {
+	var out [][]string
+	for _, part := range regexp.MustCompile(`&&|\|\||;|\n`).Split(cmd, -1) {
+		var pipe []string
+		for _, p := range strings.Split(part, "|") {
+			if p = strings.TrimSpace(p); p != "" {
+				pipe = append(pipe, p)
+			}
+		}
+		if len(pipe) > 0 {
+			out = append(out, pipe)
+		}
+	}
+	return out
+}
+
+func isCheckSeg(s string) bool {
+	return !installRE.MatchString(strings.TrimSpace(s)) && checkRE.MatchString(" "+s+" ")
+}
+
+// IsCheck reports whether cmd runs a test, lint or type check (not just installs one).
+func IsCheck(cmd string) bool {
+	for _, pipe := range segments(cmd) {
+		for _, s := range pipe {
+			if isCheckSeg(s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// masked reports whether every check in cmd is piped into something else (pytest | tail),
+// so the exit code the shell returns is the last command's, not the check's.
+func masked(cmd string) bool {
+	found := false
+	for _, pipe := range segments(cmd) {
+		for i, s := range pipe {
+			if isCheckSeg(s) {
+				if i == len(pipe)-1 {
+					return false
+				}
+				found = true
+			}
+		}
+	}
+	return found
+}
 
 // Build computes the receipt. claim is the agent's own summary (optional).
 func Build(evs []audit.Event, claim string) Receipt {
@@ -118,7 +170,7 @@ func Build(evs []audit.Event, claim string) Receipt {
 			r.Execs++
 			if IsCheck(e.Command) && e.ExitCode != nil {
 				end := e.Time.Add(time.Duration(e.DurationMs) * time.Millisecond)
-				r.Checks = append(r.Checks, Check{Seq: e.Seq, Command: e.Command, ExitCode: *e.ExitCode, End: end})
+				r.Checks = append(r.Checks, Check{Seq: e.Seq, Command: e.Command, ExitCode: *e.ExitCode, End: end, Masked: masked(e.Command)})
 				if end.After(r.End) {
 					r.End = end
 				}
@@ -194,10 +246,14 @@ func Build(evs []audit.Event, claim string) Receipt {
 	r.ConfigEdits = dedupe(r.ConfigEdits)
 
 	var fresh []Check
+	maskedFresh := 0
 	for i := range r.Checks {
-		if !r.LastWrite.IsZero() && r.Checks[i].End.Before(r.LastWrite) {
+		switch {
+		case !r.LastWrite.IsZero() && r.Checks[i].End.Before(r.LastWrite):
 			r.Checks[i].Stale = true
-		} else {
+		case r.Checks[i].Masked && r.Checks[i].ExitCode == 0:
+			maskedFresh++ // exit 0 here proves nothing about the check
+		default:
 			fresh = append(fresh, r.Checks[i])
 		}
 	}
@@ -214,6 +270,9 @@ func Build(evs []audit.Event, claim string) Receipt {
 	case len(r.Checks) == 0:
 		r.Verdict = Unverified
 		r.Reasons = append(r.Reasons, "no tests or checks were run")
+	case len(fresh) == 0 && maskedFresh > 0:
+		r.Verdict = Unverified
+		r.Reasons = append(r.Reasons, "the last checks were piped into another command (e.g. | tail), so their pass/fail is unknown")
 	case len(fresh) == 0:
 		r.Verdict = Unverified
 		r.Reasons = append(r.Reasons, "stale green: checks ran, then files changed and nothing re-ran")
@@ -362,6 +421,8 @@ func (r Receipt) Text() string {
 		tag := ""
 		if c.Stale {
 			tag = "  (stale: files changed after this)"
+		} else if c.Masked {
+			tag = "  (exit code hidden by a pipe)"
 		}
 		fmt.Fprintf(&b, "  exit %-3d %s  %s%s\n", c.ExitCode, c.End.Format("15:04:05"), c.Command, tag)
 	}

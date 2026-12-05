@@ -76,7 +76,8 @@ resource "aws_s3_bucket_policy" "audit" {
 # Secrets the proxy may inject. Terraform creates the containers only; the customer
 # puts the values in (aws secretsmanager put-secret-value), so they never touch state.
 resource "aws_secretsmanager_secret" "injected" {
-  for_each   = toset(var.secrets)
-  name       = "${var.name}/egress/${each.value}"
-  kms_key_id = aws_kms_key.cubicle.arn
+  for_each                = toset(var.secrets)
+  name                    = "${var.name}/egress/${each.value}"
+  kms_key_id              = aws_kms_key.cubicle.arn
+  recovery_window_in_days = var.secret_recovery_days
 }
