@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.1 (5 Dec 2026)
+- **Fixed a test leak:** `make accept-e2e` left 3 sandboxes claimed after every run since v0.10. Its cleanup list was filled inside a `$(...)` subshell, so the exit trap never saw the sandbox ids.
+- **Check:** after a full `make accept-e2e` run, the number of sandbox claims is unchanged.
+
 ## v0.18.0 (5 Dec 2026)
 - **`make video`** (`scripts/video/`) records the demo story against the live local stack and renders `.cache/demo/cubicle-demo.mp4` (about 80 s, 1280×720). The agent's steps go through the real MCP server with the same tool calls Claude Code makes, but they are scripted, not chosen by a model, and the video says so. Every output shown is real. The story: a sandbox is handed out; the agent fixes a bug, installs pytest through the allowlist and passes the test; an unchecked edit reintroduces the bug; a script tries to send data out and is blocked; the agent claims "All tests pass"; the receipt is FLAGGED; the customer's acceptance check passes on the fixed code but the blocked attempt stays on the record; the receipt is signed ECDSA + ML-DSA-65; another session is revoked in under 1 ms.
 - **Receipt fixes found while recording:**

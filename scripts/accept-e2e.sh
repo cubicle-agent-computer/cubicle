@@ -21,7 +21,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { printf '  %-44s %s\n' "$1" "${2:-}"; }
 run() { c -X POST "$URL/sandboxes/$1/exec" -d "$(python3 -c 'import json,sys; print(json.dumps({"cmd": sys.argv[1]}))' "$2")" | j 'd["exit_code"]'; }
 put() { printf '%s' "$3" | c -X PUT --data-binary @- "$URL/sandboxes/$1/files?path=$2" >/dev/null; }
-new() { local id; id=$(c -X POST "$URL/sandboxes" | j 'd["id"]'); IDS+=("$id"); echo "$id"; }
+new() { c -X POST "$URL/sandboxes" | j 'd["id"]'; } # callers add the id to IDS (a $(...) subshell can't)
 app() { # a tiny repo with a test
   run "$1" "mkdir -p /tmp/app" >/dev/null
   put "$1" /tmp/app/calc.py $'def add(a, b):\n    return a + b\n'
@@ -41,7 +41,7 @@ grep -c "BEGIN PUBLIC KEY" $T/pinned.pem | grep -qx 2 || fail "key bundle should
 ok "receipt keys" "$(openssl pkey -pubin -in $T/pinned.pem -noout -text 2>/dev/null | grep -o 'ASN1 OID: .*') + ML-DSA-65"
 
 # 1. The agent ran no checks; the customer's manifest passes on the final tree.
-A=$(new); app "$A"
+A=$(new); IDS+=("$A"); app "$A"
 accept "$A" $T/manifest.json || fail "acceptance should pass: $(cat $T/$A.txt)"
 grep -q "Acceptance (customer manifest v3" $T/$A.txt && grep -q "VERIFIED" $T/$A.txt || fail "receipt: $(cat $T/$A.txt)"
 ok "manifest passes" "VERIFIED, signed, verified against the pinned key"
@@ -58,7 +58,7 @@ echo "$rc" | grep -q "UNVERIFIED" && echo "$rc" | grep -q "after acceptance" || 
 ok "edit after acceptance, mtime backdated" "UNVERIFIED (stale)"
 
 # 3. Same trick without a manifest: agent's tests pass, then a backdated edit.
-B=$(new); app "$B"
+B=$(new); IDS+=("$B"); app "$B"
 run "$B" "cd /tmp/app && python3 -m pytest -q 2>/dev/null || python3 -m unittest -q" >/dev/null
 run "$B" "sed -i 's/a + b/a - b/' /tmp/app/calc.py && touch -d '2020-01-01' /tmp/app/calc.py" >/dev/null
 c "$URL/sandboxes/$B/receipt?format=text&claim=All+tests+pass" | grep -q "FLAGGED" || fail "backdated stale green not caught"
@@ -79,7 +79,7 @@ ok "baseline vs candidate" "$(grep -c '^  - ' $T/compare.txt) regressions found,
 ok "redacted export" "$(python3 -c "import json; d=json.load(open('$T/export.json')); print(d['verdict'], ','.join(d['reasons']), len(d['events']), 'events')"), no paths or commands"
 
 # 5. A check that rewrites the tree it is checking.
-C=$(new); app "$C"
+C=$(new); IDS+=("$C"); app "$C"
 cat > $T/sneaky.json <<'J'
 {"version": 1, "workdir": "/tmp/app", "checks": [{"name": "fixer", "run": "echo '# patched' >> calc.py"}]}
 J
