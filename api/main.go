@@ -23,6 +23,7 @@ import (
 	"github.com/DattDixit/cubicle/api/learn"
 	"github.com/DattDixit/cubicle/api/receipt"
 	"github.com/DattDixit/cubicle/api/replay"
+	"github.com/DattDixit/cubicle/aws"
 )
 
 type Server struct {
@@ -40,6 +41,7 @@ type Server struct {
 	snapAt map[string]time.Time    // sandbox id -> when the last snapshot was taken
 	pols   map[string]EgressPolicy // sandbox id -> its registered policy (for re-registration)
 	signer receipt.Keys            // signs receipts (ECDSA P-384 + ML-DSA-65)
+	ship   *shipper                // copies audit batches and signed receipts to S3 (optional)
 	public string                  // base URL for Replay links in receipts (optional)
 }
 
@@ -69,12 +71,27 @@ func main() {
 	if keyPath == "" {
 		keyPath = ".cache/receipt-key.pem"
 	}
-	if s.signer.EC, err = receipt.LoadOrCreateKey(keyPath); err != nil {
+	cloud := aws.FromEnv()
+	if kmsKey := os.Getenv("CUBICLE_RECEIPT_KMS_KEY"); kmsKey != "" {
+		ks, err := newKMSSigner(context.Background(), cloud, kmsKey)
+		if err != nil {
+			log.Fatalf("receipt KMS key %s: %v", kmsKey, err)
+		}
+		s.signer.EC, keyPath = ks, "kms:"+kmsKey
+	} else if s.signer.EC, err = receipt.LoadOrCreateKey(keyPath); err != nil {
 		log.Fatalf("receipt key: %v", err)
 	}
+	if b := os.Getenv("CUBICLE_AUDIT_BUCKET"); b != "" {
+		s.ship = newShipper(cloud, b)
+		rec.Sink = s.ship.AuditSink
+		log.Printf("audit logs and signed receipts also go to s3://%s (endpoint %q)", b, cloud.Endpoint)
+	}
 	pqPath := os.Getenv("CUBICLE_RECEIPT_PQ_KEY")
-	if pqPath == "" {
-		pqPath = strings.TrimSuffix(keyPath, ".pem") + "-mldsa.pem"
+	if pqPath == "" { // next to the local ECDSA key (also when the ECDSA key is in KMS)
+		pqPath = strings.TrimSuffix(os.Getenv("CUBICLE_RECEIPT_KEY"), ".pem") + "-mldsa.pem"
+		if os.Getenv("CUBICLE_RECEIPT_KEY") == "" {
+			pqPath = ".cache/receipt-key-mldsa.pem"
+		}
 	}
 	if s.signer.PQ, err = receipt.LoadOrCreatePQKey(pqPath); err != nil {
 		log.Fatalf("receipt ML-DSA key: %v", err)
@@ -528,6 +545,10 @@ func (s *Server) sendReceipt(w http.ResponseWriter, format string, rc receipt.Re
 		if err != nil {
 			fail(w, http.StatusInternalServerError, err)
 			return
+		}
+		if s.ship != nil {
+			b, _ := json.Marshal(env)
+			s.ship.Receipt(rc.Sandbox, b)
 		}
 		reply(w, http.StatusOK, env)
 	default:

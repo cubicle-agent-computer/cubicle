@@ -28,9 +28,28 @@ egress:
   allowPrivateHosts: []    # test fixtures only: hosts allowed to resolve to private addresses
   extraRootsSecret: ""     # test fixtures only: Secret with ca.crt the proxy trusts upstream
 
+# AWS integrations. Off by default (audit logs stay on the API's volume, the receipt key and
+# injected secrets come from Secrets). On EKS: enable, leave endpoint and credentialsSecret
+# empty, and set roleArns to the IRSA roles from infra/aws (outputs api_role_arn, egress_role_arn).
+aws:
+  enabled: false
+  region: us-east-1
+  endpoint: ""            # empty = real AWS; set to use an AWS-compatible endpoint
+  credentialsSecret: ""   # Secret with AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (local only)
+  roleArns: {api: "", egress: ""}
+  auditBucket: ""         # Object Lock bucket for audit batches and signed receipts
+  receiptKmsKey: ""       # ECC_NIST_P384 SIGN_VERIFY key (id, ARN or alias) for the ECDSA receipt signature
+  secretsManager: false   # proxy reads injected secrets from Secrets Manager
+  secretsPrefix: cubicle/egress/
+  secretsTTL: 30s         # rotation lag
+
 api:
   enabled: true
   auditStorage: 1Gi
 
 fixtures:
   echo: false   # in-cluster echo server used by the e2e suites (namespace cubicle-test)
+  awsLocal:     # moto as a local AWS stand-in (namespace cubicle-aws)
+    enabled: false
+    image: cubicle-aws-local:moto-5.2.6   # retag of motoserver/moto@sha256:... (see infra/local/deploy.sh)
+    nodePort: 30566

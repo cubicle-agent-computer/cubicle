@@ -81,3 +81,10 @@ if p: h.append(urllib.request.ProxyHandler({"http":p,"https":p}))
 try: print(urllib.request.build_opener(*h).open(sys.argv[1],timeout=8).read(200).decode(errors="replace"))
 except Exception as e:
   print(e); sys.exit(3 if "403" in str(e) else 1)'
+
+# aws_local_env: point an AWS client at the local stand-in (moto, NodePort 30566).
+aws_local_env() {
+  export AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1
+  export CUBICLE_AWS_ENDPOINT; CUBICLE_AWS_ENDPOINT=http://$(node_ip):30566
+}
+awsl() { aws --endpoint-url "$CUBICLE_AWS_ENDPOINT" "$@"; }

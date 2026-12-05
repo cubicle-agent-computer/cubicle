@@ -2,3 +2,4 @@
 build/
 infra/aws/.terraform/
 *.tfstate*
+*_override.tf

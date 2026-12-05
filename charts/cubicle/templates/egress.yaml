@@ -7,7 +7,8 @@ spec:
   template:
     metadata: {labels: {app: cubicle-egress}}
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: egress
+      automountServiceAccountToken: false # IRSA, if used, mounts its own projected token
       enableServiceLinks: false
       securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
@@ -25,9 +26,15 @@ spec:
         {{- if .Values.egress.extraRootsSecret }}
         - -extra-roots=/extra-roots/ca.crt
         {{- end }}
+        {{- if and .Values.aws.enabled .Values.aws.secretsManager }}
+        - -secrets-source=aws
+        - -secrets-prefix={{ .Values.aws.secretsPrefix }}
+        - -secrets-ttl={{ .Values.aws.secretsTTL }}
+        {{- end }}
         env:
         - name: CUBICLE_PROXY_TOKEN
           valueFrom: {secretKeyRef: {name: egress-admin, key: token}}
+        {{- include "cubicle.awsEnv" . | nindent 8 }}
         ports: [{containerPort: 3128}, {containerPort: 9090}]
         readinessProbe: {httpGet: {path: /healthz, port: 9090}, periodSeconds: 2}
         securityContext:
@@ -64,3 +71,12 @@ spec:
   {{- end }}
   selector: {app: cubicle-egress}
   ports: [{name: admin, port: 9090, targetPort: 9090, {{ if .Values.egress.adminNodePort }}nodePort: {{ .Values.egress.adminNodePort }}{{ end }}}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: egress
+  namespace: cubicle-system
+  {{- with .Values.aws.roleArns.egress }}
+  annotations: {eks.amazonaws.com/role-arn: {{ . | quote }}}
+  {{- end }}

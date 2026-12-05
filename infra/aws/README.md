@@ -10,4 +10,4 @@ terraform apply -var vpc_id=vpc-... -var 'private_subnet_ids=["subnet-a","subnet
 aws secretsmanager put-secret-value --secret-id cubicle/egress/GH_TOKEN --secret-string ...
 ```
 
-**Status:** `terraform fmt` and `terraform validate` pass (provider pinned in `.terraform.lock.hcl`). Not yet applied: apply, the Kata/nested-virtualization node setting, the in-cluster manifests (Helm) and apply-and-teardown in CI wait for the AWS account. `make tf-check` runs `fmt` and, once the provider is installed, `validate`.
+**Status:** `terraform fmt` and `terraform validate` pass (provider pinned in `.terraform.lock.hcl`). `make tf-local` applies all 23 resources to the local AWS stand-in (moto), checks Object Lock, the KMS key spec, the secret and the IRSA roles, then destroys them. Not yet applied to real AWS: apply, the Kata/nested-virtualization node setting, the in-cluster manifests (Helm) and apply-and-teardown in CI wait for the AWS account. `make tf-check` runs `fmt` and, once the provider is installed, `validate`.

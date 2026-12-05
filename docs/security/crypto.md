@@ -16,7 +16,8 @@ Last reviewed: 4 Dec 2026. Machine-readable version: [cbom.cdx.json](cbom.cdx.js
 | Admin and API tokens | Constant-time comparison of random tokens | `proxy/main.go`, `api/main.go` | n/a | Replace with workload identity on AWS |
 | Release download checks | SHA-512 (gVisor tarball) | `infra/local/up.sh` | Yes | Keep |
 | ML-DSA-65 receipt key | PKCS#8 file (standard OID 2.16.840.1.101.3.4.3.18) | `api/receipt/sign.go` | Yes | Move to KMS or an HSM |
-| On AWS (not yet applied) | KMS ECC_NIST_P384 sign key for receipts; KMS AES-256 for S3, EKS secrets and Secrets Manager | `infra/aws/` | Signing: no; storage: yes | Track AWS KMS ML-DSA keys |
+| AWS API requests | SigV4 (HMAC-SHA256) over TLS to AWS; locally plain HTTP to the moto stand-in | `aws/aws.go` | Yes (symmetric) | Keep |
+| On AWS (not yet applied; code paths tested against the local stand-in) | KMS ECC_NIST_P384 sign key for receipts; KMS AES-256 for S3, EKS secrets and Secrets Manager | `infra/aws/` | Signing: no; storage: yes | Track AWS KMS ML-DSA keys |
 
 ## Standard vendor questions
 

@@ -2,7 +2,7 @@
 export DOCKER_HOST ?= unix:///var/run/docker.sock
 export KUBECONFIG := $(CURDIR)/.cache/kubeconfig
 
-.PHONY: up down deploy chart-check incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e tf-check unit demo check
+.PHONY: up down deploy chart-check aws-e2e tf-local incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e tf-check unit demo check
 up:
 	infra/local/up.sh
 deploy:
@@ -39,6 +39,12 @@ sdk-e2e:
 incluster-e2e:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/incluster-e2e.sh
+aws-e2e:
+	@test -f $(KUBECONFIG) || $(MAKE) up
+	scripts/aws-e2e.sh
+tf-local:
+	@test -f $(KUBECONFIG) || $(MAKE) up
+	scripts/tf-local.sh
 demo:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/demo-artifacts.sh
@@ -51,4 +57,5 @@ tf-check:
 unit:
 	cd api && go vet ./... && go test ./...
 	cd proxy && go vet ./... && go test -race ./...
-check: unit tf-check chart-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e incluster-e2e
+	cd aws && go vet ./... && go test ./...
+check: unit tf-check chart-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e incluster-e2e aws-e2e tf-local

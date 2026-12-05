@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/DattDixit/cubicle/aws"
 )
 
 // Placeholder is what the agent sees and sends instead of a secret's value.
@@ -40,6 +42,23 @@ type Interceptor struct {
 	roots      *x509.CertPool // upstream trust: system roots plus any extra (test fixture)
 	mu         sync.Mutex
 	leaves     map[string]*tls.Certificate
+	// Secrets Manager source (nil: read files from secretsDir). Values are cached for ttl,
+	// so a rotated secret is picked up without a restart.
+	sm       *aws.Config
+	smPrefix string
+	ttl      time.Duration
+	cache    map[string]cached
+}
+
+type cached struct {
+	v  []byte
+	at time.Time
+}
+
+// UseSecretsManager switches the secret source to AWS Secrets Manager, reading
+// <prefix><NAME> (e.g. cubicle/egress/GH_TOKEN).
+func (in *Interceptor) UseSecretsManager(cfg *aws.Config, prefix string, ttl time.Duration) {
+	in.sm, in.smPrefix, in.ttl, in.cache = cfg, prefix, ttl, map[string]cached{}
 }
 
 func NewInterceptor(caCert, caKey, secretsDir, extraRoots string) (*Interceptor, error) {
@@ -98,6 +117,24 @@ func (in *Interceptor) leaf(host string) (*tls.Certificate, error) {
 func (in *Interceptor) secret(name string) ([]byte, error) {
 	if !secretName.MatchString(name) {
 		return nil, errors.New("bad secret name")
+	}
+	if in.sm != nil {
+		in.mu.Lock()
+		c, ok := in.cache[name]
+		in.mu.Unlock()
+		if ok && time.Since(c.at) < in.ttl {
+			return c.v, nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		v, err := in.sm.GetSecretValue(ctx, in.smPrefix+name)
+		if err != nil {
+			return nil, err
+		}
+		in.mu.Lock()
+		in.cache[name] = cached{[]byte(v), time.Now()}
+		in.mu.Unlock()
+		return []byte(v), nil
 	}
 	b, err := os.ReadFile(filepath.Join(in.secretsDir, name))
 	return bytes.TrimRight(b, "\r\n"), err

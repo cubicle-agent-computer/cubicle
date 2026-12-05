@@ -1,0 +1,29 @@
+{{- if .Values.fixtures.awsLocal.enabled }}
+# Local stand-in for S3, Secrets Manager, KMS and STS: moto (Apache-2.0), in memory.
+# Local and test use only; it holds no real data and loses state when it restarts.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: aws-local, namespace: cubicle-aws}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: aws-local}}
+  template:
+    metadata: {labels: {app: aws-local}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: moto
+        image: {{ .Values.fixtures.awsLocal.image | quote }}
+        imagePullPolicy: {{ .Values.images.pullPolicy }}
+        env: [{name: MOTO_IAM_LOAD_MANAGED_POLICIES, value: "true"}] # AWS-managed policies (EKS node roles)
+        ports: [{containerPort: 5000}]
+        readinessProbe: {tcpSocket: {port: 5000}, periodSeconds: 2}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: aws-local, namespace: cubicle-aws}
+spec:
+  type: NodePort
+  selector: {app: aws-local}
+  ports: [{name: http, port: 5000, targetPort: 5000, nodePort: {{ .Values.fixtures.awsLocal.nodePort }}}]
+{{- end }}

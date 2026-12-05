@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/DattDixit/cubicle/aws"
 )
 
 func main() {
@@ -40,6 +42,9 @@ func main() {
 	caKey := fs.String("ca-key", "", "interception CA key")
 	secrets := fs.String("secrets-dir", "/secrets", "directory of secret files, one per NAME")
 	extra := fs.String("extra-roots", "", "extra upstream roots (PEM), for test fixtures")
+	source := fs.String("secrets-source", "file", "file (one file per NAME in -secrets-dir) | aws (Secrets Manager)")
+	smPrefix := fs.String("secrets-prefix", "cubicle/egress/", "aws: secret id prefix")
+	ttl := fs.Duration("secrets-ttl", 30*time.Second, "aws: cache values this long (rotation lag)")
 	fs.Parse(args)
 	token := os.Getenv("CUBICLE_PROXY_TOKEN")
 	if len(token) < 16 {
@@ -53,7 +58,13 @@ func main() {
 			log.Fatalf("interceptor: %v", err)
 		}
 		st.mitm = in
-		log.Printf("secret injection on (secrets from %s)", *secrets)
+		if *source == "aws" {
+			cfg := aws.FromEnv()
+			in.UseSecretsManager(cfg, *smPrefix, *ttl)
+			log.Printf("secret injection on (AWS Secrets Manager %s*, endpoint %q, cache %s)", *smPrefix, cfg.Endpoint, *ttl)
+		} else {
+			log.Printf("secret injection on (secrets from %s)", *secrets)
+		}
 	}
 	go func() {
 		log.Printf("admin on %s", *admin)

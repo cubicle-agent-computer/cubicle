@@ -2,6 +2,22 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.17.0 (5 Dec 2026)
+- **AWS integrations, tested locally at no cost:**
+  - `aws/` is a dependency-free client: SigV4 (it passes AWS's published test vectors), S3 (path-style; uploads carry SHA-256 checksums, which Object Lock requires), Secrets Manager, KMS, and STS for IRSA web identity.
+  - **S3:** the API copies every audit batch to the Object Lock bucket as an immutable object named by sequence range, plus every signed receipt. Uploads are queued and retried in order (the recorder now hands each written batch to a sink).
+  - **KMS:** the ECDSA receipt signature can come from an `ECC_NIST_P384` KMS key. A startup self-test checks KMS's signatures.
+  - **Secrets Manager:** the proxy can read injected secrets from `<prefix><NAME>`, with a short cache so rotation applies without a restart.
+- **Local AWS stand-in:** moto 5.2.6 (Apache-2.0, pinned by digest) runs in the kind cluster (`fixtures.awsLocal`). `deploy.sh` bootstraps it with an Object Lock bucket, a KMS P-384 key alias and the test secret. The local install uses these paths: the API signs with KMS and ships to S3, and the proxy reads Secrets Manager. LocalStack was not used because its current images need an account token.
+- **Chart:** an `aws` values block (region, endpoint, credentials Secret for local use, IRSA role ARNs for EKS, bucket, KMS key, Secrets Manager) and a new `egress` ServiceAccount for IRSA. The default render is unchanged.
+- **moto quirk:** moto signs KMS `DIGEST` messages as if they were raw messages. The API's self-test detects this and switches to `RAW` messages, but only on a non-AWS endpoint; on AWS a bad signature stops startup.
+- **Checks:**
+  - `make unit` adds the SigV4 test vectors.
+  - New `make aws-e2e`: the receipt public key matches KMS and no local private key is created. Secrets Manager values are injected, and a rotated value is used within the TTL. A session's audit log rebuilt from S3 alone is byte-identical and its chain verifies. Deleting an audit object is refused (Object Lock compliance mode). The signed receipt in S3 verifies (KMS ECDSA + ML-DSA-65).
+  - New `make tf-local`: `terraform apply` of all 23 `infra/aws` resources against moto, checks Object Lock, the KMS key spec, the secret and the IRSA roles, then `destroy`. The re-plan shows drift that comes from moto's simplified EKS, launch-template and tag handling.
+  - `make incluster-e2e` checks that the in-cluster API's ECDSA key is the KMS key.
+  - `make check` passes on a fresh cluster.
+
 ## v0.16.0 (5 Dec 2026)
 - **Helm chart** `charts/cubicle` replaces the Kustomize install (`deploy/` is removed). It holds the sandbox policies, the egress proxy, the control API (least-privilege service account, audit volume, both receipt keys from a Secret), the RuntimeClass (optional) and the sandbox template with its warm pool.
   - `values.yaml` documents the prerequisites (namespaces, the agent-sandbox controller, Secrets). Image, RuntimeClass, warm-pool size, proxy ClusterIP and the admin NodePort are values.

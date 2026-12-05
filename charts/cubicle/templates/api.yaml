@@ -4,7 +4,12 @@
 # and reaches the egress proxy's admin API by service name.
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: cubicle-api, namespace: cubicle-system}
+metadata:
+  name: cubicle-api
+  namespace: cubicle-system
+  {{- with .Values.aws.roleArns.api }}
+  annotations: {eks.amazonaws.com/role-arn: {{ . | quote }}}
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -80,6 +85,15 @@ spec:
           valueFrom: {secretKeyRef: {name: cubicle-api, key: api-key}}
         - name: CUBICLE_EGRESS_TOKEN
           valueFrom: {secretKeyRef: {name: egress-admin, key: token}}
+        {{- if .Values.aws.enabled }}
+        {{- with .Values.aws.auditBucket }}
+        - {name: CUBICLE_AUDIT_BUCKET, value: {{ . | quote }}}
+        {{- end }}
+        {{- with .Values.aws.receiptKmsKey }}
+        - {name: CUBICLE_RECEIPT_KMS_KEY, value: {{ . | quote }}}
+        {{- end }}
+        {{- end }}
+        {{- include "cubicle.awsEnv" . | nindent 8 }}
         ports: [{containerPort: 8787}]
         readinessProbe: {httpGet: {path: /healthz, port: 8787}, periodSeconds: 2}
         securityContext:

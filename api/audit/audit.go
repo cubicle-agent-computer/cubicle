@@ -3,10 +3,12 @@ package audit
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -78,6 +80,9 @@ type Recorder struct {
 	Dir    string
 	mu     sync.Mutex
 	chains map[string]*chain
+	// Sink, if set, gets every batch after it is written locally, in order (e.g. to ship
+	// it to S3). It must not block.
+	Sink func(sandbox string, evs []Event, lines []byte)
 }
 
 func NewRecorder(dir string) (*Recorder, error) {
@@ -109,7 +114,8 @@ func (r *Recorder) Record(sandbox string, evs ...Event) ([]Event, error) {
 		return nil, err
 	}
 	defer f.Close()
-	w := bufio.NewWriter(f)
+	var batch bytes.Buffer
+	w := bufio.NewWriter(io.MultiWriter(f, &batch))
 	for i := range evs {
 		c.seq++
 		evs[i].Seq, evs[i].Sandbox, evs[i].Prev = c.seq, sandbox, c.prev
@@ -121,7 +127,13 @@ func (r *Recorder) Record(sandbox string, evs ...Event) ([]Event, error) {
 		b, _ := json.Marshal(evs[i])
 		w.Write(append(b, '\n'))
 	}
-	return evs, w.Flush()
+	if err := w.Flush(); err != nil {
+		return evs, err
+	}
+	if r.Sink != nil && len(evs) > 0 {
+		r.Sink(sandbox, evs, batch.Bytes())
+	}
+	return evs, nil
 }
 
 // Read loads a log and verifies the hash chain and sequence.

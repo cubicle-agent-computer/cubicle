@@ -5,4 +5,15 @@ egress:
   adminNodePort: 30090   # the test suites also run a control API on the host
   allowPrivateHosts: [echo.cubicle-test.svc.cluster.local]
   extraRootsSecret: test-roots
-fixtures: {echo: true}
+fixtures:
+  echo: true
+  awsLocal: {enabled: true}
+# The AWS code paths, against moto (bootstrapped by infra/local/deploy.sh).
+aws:
+  enabled: true
+  endpoint: http://aws-local.cubicle-aws.svc:5000
+  credentialsSecret: aws-local
+  auditBucket: cubicle-audit-local
+  receiptKmsKey: alias/cubicle-receipts
+  secretsManager: true
+  secretsTTL: 2s

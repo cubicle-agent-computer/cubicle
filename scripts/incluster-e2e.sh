@@ -46,10 +46,16 @@ rc=$(c "$URL/sandboxes/$ID/receipt?format=text")
 echo "$rc" | grep -q VERIFIED && echo "$rc" | grep -q "✓ echo.cubicle-test.svc.cluster.local:80" || fail "receipt: $rc"
 ok "exec, egress, receipt" "VERIFIED, network recorded"
 c "$URL/receipt-key.pem" | openssl pkey -pubin -noout 2>/dev/null || fail "public key"
-cmp -s <(c "$URL/receipt-key.pem") .cache/incluster-receipt-pub.pem || fail "API isn't signing with the keys from its Secret"
+# The ECDSA key is in KMS (the local stand-in), the ML-DSA key in the Secret.
+c "$URL/receipt-key.pem" > .cache/incluster-bundle.pem
+aws_local_env
+[ "$(openssl pkey -pubin -in .cache/incluster-bundle.pem -outform DER 2>/dev/null | base64 -w0)" = "$(awsl kms get-public-key --key-id alias/cubicle-receipts --query PublicKey --output text)" ] \
+  || fail "API's ECDSA key is not the KMS key"
+tail -n +2 .cache/incluster-receipt-pub.pem | sed -n '/BEGIN PUBLIC KEY/,$p' > .cache/incluster-pq.pem
+grep -qFf <(grep -v -- ----- .cache/incluster-pq.pem | head -1) .cache/incluster-bundle.pem || fail "API's ML-DSA key is not the one in its Secret"
 c "$URL/sandboxes/$ID/receipt?format=signed" > .cache/incluster-signed.json
-(cd api && go run ./cmd/receipt verify -pub ../.cache/incluster-receipt-pub.pem ../.cache/incluster-signed.json >/dev/null) || fail "signed receipt doesn't verify against the pinned bundle"
-ok "receipt signing keys" "P-384 + ML-DSA-65 from the Secret; both signatures verify"
+(cd api && go run ./cmd/receipt verify -pub ../.cache/incluster-bundle.pem ../.cache/incluster-signed.json >/dev/null) || fail "signed receipt doesn't verify against the bundle"
+ok "receipt signing keys" "P-384 in KMS + ML-DSA-65 from the Secret; both signatures verify"
 
 # Restart the API: the audit log lives on the volume.
 kill $PF; PF=""

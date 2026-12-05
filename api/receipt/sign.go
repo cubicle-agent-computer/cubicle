@@ -1,6 +1,7 @@
 package receipt
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -36,10 +37,17 @@ const (
 // pqContext separates receipt signatures from any other use of the same ML-DSA key.
 var pqContext = []byte("cubicle.receipt")
 
-// Keys signs receipts. PQ may be nil (ECDSA only, v1-style signature set).
+// Keys signs receipts. EC is a P-384 signer: a local key or a KMS key. PQ may be nil
+// (ECDSA only, v1-style signature set).
 type Keys struct {
-	EC *ecdsa.PrivateKey
+	EC crypto.Signer
 	PQ *mldsa65.PrivateKey
+}
+
+// MessageSigner is an optional signer interface for keys that want the whole message
+// (a remote KMS key). The signature must still be ECDSA P-384 / SHA-384 over it.
+type MessageSigner interface {
+	SignMessage(msg []byte) ([]byte, error)
 }
 
 // PublicKeys verifies receipts. Every key that is set must have a valid signature.
@@ -49,7 +57,7 @@ type PublicKeys struct {
 }
 
 func (k Keys) Public() PublicKeys {
-	p := PublicKeys{EC: &k.EC.PublicKey}
+	p := PublicKeys{EC: k.EC.Public().(*ecdsa.PublicKey)}
 	if k.PQ != nil {
 		p.PQ = k.PQ.Public().(*mldsa65.PublicKey)
 	}
@@ -94,7 +102,11 @@ func KeyIDPQ(pub *mldsa65.PublicKey) string {
 }
 
 func Sign(r Receipt, k Keys) (Envelope, error) {
-	if k.EC == nil || k.EC.Curve != elliptic.P384() {
+	if k.EC == nil {
+		return Envelope{}, errors.New("no receipt key")
+	}
+	ecPub, ok := k.EC.Public().(*ecdsa.PublicKey)
+	if !ok || ecPub.Curve != elliptic.P384() {
 		return Envelope{}, errors.New("receipt key must be P-384")
 	}
 	algs := []string{Alg}
@@ -107,12 +119,20 @@ func Sign(r Receipt, k Keys) (Envelope, error) {
 	}
 	msg := pae(PayloadType, body)
 	h := sha512.Sum384(msg)
-	sig, err := ecdsa.SignASN1(rand.Reader, k.EC, h[:])
+	var sig []byte
+	if ms, ok := k.EC.(MessageSigner); ok {
+		sig, err = ms.SignMessage(msg)
+	} else {
+		sig, err = k.EC.Sign(rand.Reader, h[:], crypto.SHA384) // ASN.1 DER
+	}
 	if err != nil {
 		return Envelope{}, err
 	}
+	if !ecdsa.VerifyASN1(ecPub, h[:], sig) {
+		return Envelope{}, errors.New("receipt signer returned an invalid signature")
+	}
 	env := Envelope{PayloadType: PayloadType, Payload: base64.StdEncoding.EncodeToString(body),
-		Signatures: []Signature{{KeyID: KeyID(&k.EC.PublicKey), Alg: Alg, Sig: base64.StdEncoding.EncodeToString(sig)}}}
+		Signatures: []Signature{{KeyID: KeyID(ecPub), Alg: Alg, Sig: base64.StdEncoding.EncodeToString(sig)}}}
 	if k.PQ != nil {
 		pq := make([]byte, mldsa65.SignatureSize)
 		if err := mldsa65.SignTo(k.PQ, msg, pqContext, true, pq); err != nil {

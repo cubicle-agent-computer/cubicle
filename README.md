@@ -22,6 +22,8 @@ make sdk-e2e     # Python and TypeScript SDKs against the live API
 make tf-check    # terraform fmt (and validate once the AWS provider is installed) for infra/aws
 make deploy  # rebuild the proxy and API images and helm upgrade the chart on a live cluster
 make chart-check # helm lint with default and local values
+make aws-e2e     # S3 audit shipping (Object Lock), KMS receipt signing, Secrets Manager injection and rotation, against the local AWS stand-in
+make tf-local    # terraform apply + checks + destroy of infra/aws against the local AWS stand-in
 make demo    # interview prototypes from a real recorded session: .cache/demo/{replay.html,receipt.txt,evidence.html}
 make check   # unit + tf-check + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e + secrets-e2e + accept-e2e (required before every release)
 ```
@@ -61,6 +63,14 @@ Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies
 
 ## In-cluster install (Helm)
 `charts/cubicle` is the Helm chart: sandbox policies, the egress proxy, the control API (a pod with a service account limited to sandbox claims and exec in `cubicle-sandboxes`, audit logs on a volume, receipt key from a Secret), and the sandbox template with its warm pool. `values-local.yaml` adds the gVisor RuntimeClass, the echo test fixture and the admin NodePort; `infra/local/deploy.sh` builds the images, creates the namespaces and secrets (listed at the top of `values.yaml`) and runs `helm upgrade --install`. EKS values come with the AWS work. The test suites also start a host-run API, which talks to the same cluster.
+
+## AWS, and the local stand-in
+The API and proxy speak to AWS through `aws/`, a small dependency-free client (SigV4, checked against AWS's published test vectors) for S3, Secrets Manager, KMS and STS (IRSA web identity). Each integration is optional (chart value `aws.enabled`):
+- **S3:** each batch of audit events is also written to the Object Lock bucket as an immutable object (`audit/<sandbox>/<first>-<last>.jsonl`), and each signed receipt goes to `receipts/<sandbox>/`. The log can be rebuilt and its chain checked from S3 alone.
+- **KMS:** the ECDSA half of each receipt signature comes from an `ECC_NIST_P384` KMS key (`CUBICLE_RECEIPT_KMS_KEY`), so the private key never leaves KMS. The ML-DSA-65 key stays in a Secret until KMS ML-DSA keys are wired in.
+- **Secrets Manager:** the proxy reads injected secrets from `cubicle/egress/<NAME>`, cached for `secretsTTL`, so rotation needs no restart.
+
+To avoid AWS cost while building, the local cluster runs **moto** (Apache-2.0, an in-memory AWS API) as a stand-in, and `deploy.sh` creates what `infra/aws` would: an Object Lock bucket, a KMS P-384 key and the test secret. The in-cluster install uses these code paths by default. `make tf-local` applies the real Terraform module to the stand-in, checks the outputs and destroys it. moto is a mock, not AWS: it shows the code and module are wired correctly, not that AWS will behave the same (moto signs KMS `DIGEST` messages wrongly, for example; the API detects this and uses `RAW`, and only on a non-AWS endpoint).
 
 ## SDKs
 Python and TypeScript, no dependencies: see [sdk/README.md](sdk/README.md).
