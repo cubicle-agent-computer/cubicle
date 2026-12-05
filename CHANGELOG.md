@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.11.1 (5 Dec 2026)
+- **Terraform validated:** `infra/aws` passes `terraform validate` against hashicorp/aws 6.75.0. The provider lock file (`.terraform.lock.hcl`) is committed so every install uses the same checksummed provider.
+- **Check:** `make tf-check` runs `fmt` and `validate`, and both pass. The module is still not applied (that needs the AWS account).
+
 ## v0.11.0 (4 Dec 2026)
 - **Evidence report v0:** adds a receipt roll-up (stale-green rate, false "tests pass" claims caught, acceptance pass rate, why receipts weren't VERIFIED, destinations reached and blocked, secret injections, revokes and the slowest cut), the egress proxy configuration, the egress proxy in the data-flow diagram, and a **draft** control mapping to SOC 2, ISO 27001 and HIPAA. The mapping is marked as not reviewed by an auditor.
 - **Crypto posture evidence pack** (PLAN §4.6 item 1): `docs/security/crypto.md` (every cryptographic use, with its file, quantum status and plan, plus answers to the standard vendor questions) and `docs/security/cbom.cdx.json` (CycloneDX 1.6 CBOM).

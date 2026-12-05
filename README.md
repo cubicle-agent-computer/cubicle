@@ -54,7 +54,7 @@ Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies
 - **Crypto posture:** [docs/security/crypto.md](docs/security/crypto.md) lists every cryptographic use with its file, and [cbom.cdx.json](docs/security/cbom.cdx.json) is the CycloneDX CBOM. A unit test keeps the CBOM in step with the receipt algorithm.
 - **Baseline vs candidate:** `go run ./api/cmd/compare [-pub key.pem] base cand` compares two runs of the same manifest (logs or signed receipts) and exits 1 on any regression.
 - **Redacted diagnostic export:** `go run ./api/cmd/export log.jsonl` prints allowlisted metadata only (no commands, paths, hosts or output; identifiers are keyed hashes the customer can match back), so it can be read before it's sent.
-- **AWS install:** [infra/aws](infra/aws/README.md) is the Terraform module for the customer's account. Written and fmt-clean; not yet applied.
+- **AWS install:** [infra/aws](infra/aws/README.md) is the Terraform module for the customer's account. Passes `terraform validate`; not yet applied.
 
 ## MCP server
 `mcp/` is a stdio MCP server with tools `create_sandbox`, `run_command`, `write_file`, `read_file`, `get_receipt` and `destroy_sandbox`. `get_receipt` lets the agent check its own work before it reports done. It calls the control API (`CUBICLE_URL`, `CUBICLE_API_KEY`). To use it with Claude Code, see [docs/demo.md](docs/demo.md).
