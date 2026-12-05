@@ -20,6 +20,11 @@ mkdir -p "$A"
 cp api/Dockerfile "$A/" && cp "$(command -v kubectl)" "$A/kubectl"
 docker build -q -t cubicle-api:dev "$A" >/dev/null
 kind load docker-image cubicle-api:dev --name "$CLUSTER" >/dev/null 2>&1
+rm -rf "$B" "$A" # build contexts are only needed for docker build
+# Leave no stale builds behind: earlier untagged builds of these two images, on the host and in the node.
+for id in $(docker images -f dangling=true -q); do
+  docker history --format '{{.CreatedBy}}' "$id" 2>/dev/null | grep -qE 'COPY (egress|cubicle-api) ' && docker rmi -f "$id" >/dev/null 2>&1 || true
+done
 # Local AWS stand-in: moto (Apache-2.0), pinned by digest and retagged for kind.
 MOTO=motoserver/moto@sha256:344e076f31ad1f5ff1ec4492f741e7d42911d1c7a1ef9b1590f56c340b968513
 docker image inspect cubicle-aws-local:moto-5.2.6 >/dev/null 2>&1 || { docker pull -q "$MOTO" >/dev/null && docker tag "$MOTO" cubicle-aws-local:moto-5.2.6; }
@@ -105,5 +110,6 @@ kubectl -n cubicle-test rollout restart deploy/echo >/dev/null
 kubectl -n cubicle-system rollout status deploy/egress --timeout=180s >/dev/null
 kubectl -n cubicle-system rollout status deploy/cubicle-api --timeout=180s >/dev/null
 kubectl -n cubicle-test rollout status deploy/echo --timeout=180s >/dev/null
+docker exec $CLUSTER-control-plane crictl rmi --prune >/dev/null 2>&1 || true # images no pod uses any more
 echo "aws-local: moto at http://$NODE_IP:30566 (bucket cubicle-audit-local, alias/cubicle-receipts, cubicle/egress/TEST_TOKEN)"
 echo "egress: proxy at 10.96.0.100:3128, admin at http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $CLUSTER-control-plane):30090"

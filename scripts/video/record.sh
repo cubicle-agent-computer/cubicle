@@ -11,7 +11,7 @@ export CUBICLE_API_KEY=video-$RANDOM$RANDOM CUBICLE_ADDR=127.0.0.1:$PORT CUBICLE
 (cd api && go build -o ../$BIN/cubicle-api .) && (cd mcp && go build -o ../$BIN/cubicle-mcp .)
 egress_env
 $BIN/cubicle-api >$OUT/video-api.log 2>&1 & API_PID=$!
-trap 'kill $API_PID 2>/dev/null' EXIT
+trap 'kill $API_PID 2>/dev/null; rm -rf $BIN $OUT/video-logs $OUT/video-api.log' EXIT # keep only the MP4 and transcript
 for _ in $(seq 1 50); do curl -sf "$CUBICLE_URL/healthz" >/dev/null && break; sleep 0.1; done
 k wait sandboxwarmpool/python-pool --for=jsonpath='{.status.readyReplicas}'=3 --timeout=180s >/dev/null
 python3 scripts/video/drive.py $BIN/cubicle-mcp "$CUBICLE_URL" "$CUBICLE_API_KEY" $OUT/video-transcript.json

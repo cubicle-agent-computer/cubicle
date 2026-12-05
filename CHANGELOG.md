@@ -2,6 +2,12 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.2 (5 Dec 2026)
+- **Scripts clean up after themselves:**
+  - `deploy.sh` deletes its build contexts after `docker build` and removes earlier untagged builds of the proxy and API images, both on the host and in the kind node. It never touches other projects' images.
+  - `make video` keeps only the MP4 and the transcript.
+- **Check:** after `make deploy`, there are no dangling Cubicle images and no build directories in `.cache`.
+
 ## v0.18.1 (5 Dec 2026)
 - **Fixed a test leak:** `make accept-e2e` left 3 sandboxes claimed after every run since v0.10. Its cleanup list was filled inside a `$(...)` subshell, so the exit trap never saw the sandbox ids.
 - **Check:** after a full `make accept-e2e` run, the number of sandbox claims is unchanged.
