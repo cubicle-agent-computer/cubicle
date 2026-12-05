@@ -52,6 +52,8 @@ cat /etc/ssl/certs/ca-certificates.crt $CA/ca.crt > $CA/ca-bundle.pem
 # In-cluster API: its key and receipt-signing key (P-384, PKCS#8), kept in .cache only.
 [ -s $CACHE/incluster-api-key ] || (umask 077; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $CACHE/incluster-api-key)
 [ -s $CACHE/incluster-receipt-key.pem ] || (umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 -out $CACHE/incluster-receipt-key.pem 2>/dev/null)
+# ML-DSA-65 key (OpenSSL 3.0 can't make one; the receipt tool creates it) and the public bundle.
+(umask 077; cd api && go run ./cmd/receipt pubkey -key ../$CACHE/incluster-receipt-key.pem -pq-key ../$CACHE/incluster-receipt-key-mldsa.pem > ../$CACHE/incluster-receipt-pub.pem)
 
 for ns in cubicle-system cubicle-sandboxes cubicle-test; do
   kubectl create namespace $ns --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -59,6 +61,7 @@ done
 kubectl -n cubicle-system create secret generic cubicle-api --from-file=api-key=$CACHE/incluster-api-key \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n cubicle-system create secret generic cubicle-receipt-key --from-file=receipt-key.pem=$CACHE/incluster-receipt-key.pem \
+  --from-file=receipt-key-mldsa.pem=$CACHE/incluster-receipt-key-mldsa.pem \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n cubicle-system create secret tls egress-ca --cert=$CA/ca.crt --key=$CA/ca.key \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null

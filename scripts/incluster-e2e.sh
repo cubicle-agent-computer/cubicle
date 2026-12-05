@@ -46,8 +46,10 @@ rc=$(c "$URL/sandboxes/$ID/receipt?format=text")
 echo "$rc" | grep -q VERIFIED && echo "$rc" | grep -q "✓ echo.cubicle-test.svc.cluster.local:80" || fail "receipt: $rc"
 ok "exec, egress, receipt" "VERIFIED, network recorded"
 c "$URL/receipt-key.pem" | openssl pkey -pubin -noout 2>/dev/null || fail "public key"
-[ "$(c "$URL/receipt-key.pem" | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum)" = "$(openssl pkey -in .cache/incluster-receipt-key.pem -pubout -outform DER 2>/dev/null | sha256sum)" ] || fail "API isn't signing with the key from its Secret"
-ok "receipt signing key" "from the Secret"
+cmp -s <(c "$URL/receipt-key.pem") .cache/incluster-receipt-pub.pem || fail "API isn't signing with the keys from its Secret"
+c "$URL/sandboxes/$ID/receipt?format=signed" > .cache/incluster-signed.json
+(cd api && go run ./cmd/receipt verify -pub ../.cache/incluster-receipt-pub.pem ../.cache/incluster-signed.json >/dev/null) || fail "signed receipt doesn't verify against the pinned bundle"
+ok "receipt signing keys" "P-384 + ML-DSA-65 from the Secret; both signatures verify"
 
 # Restart the API: the audit log lives on the volume.
 kill $PF; PF=""

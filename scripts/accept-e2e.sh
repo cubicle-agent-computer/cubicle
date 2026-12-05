@@ -37,7 +37,8 @@ J
 echo "accept-e2e"
 k wait sandboxwarmpool/python-pool --for=jsonpath='{.status.readyReplicas}'=3 --timeout=180s >/dev/null || fail "warm pool not ready"
 curl -s "$URL/receipt-key.pem" > $T/pinned.pem # in CI this file is pinned in the repo
-ok "receipt key" "$(openssl pkey -pubin -in $T/pinned.pem -noout -text 2>/dev/null | grep -o 'ASN1 OID: .*')"
+grep -c "BEGIN PUBLIC KEY" $T/pinned.pem | grep -qx 2 || fail "key bundle should hold P-384 + ML-DSA-65"
+ok "receipt keys" "$(openssl pkey -pubin -in $T/pinned.pem -noout -text 2>/dev/null | grep -o 'ASN1 OID: .*') + ML-DSA-65"
 
 # 1. The agent ran no checks; the customer's manifest passes on the final tree.
 A=$(new); app "$A"

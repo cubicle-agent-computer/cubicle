@@ -15,9 +15,10 @@ jobs:
       - name: Sign fixtures with a throwaway key
         run: |
           cd api
-          go run ./cmd/receipt sign -key "$RUNNER_TEMP/k.pem" ../testdata/receipts/verified.jsonl > "$RUNNER_TEMP/verified.json"
-          go run ./cmd/receipt sign -key "$RUNNER_TEMP/k.pem" ../testdata/receipts/stale-green.jsonl > "$RUNNER_TEMP/stale.json"
-          openssl pkey -in "$RUNNER_TEMP/k.pem" -pubout -out "$RUNNER_TEMP/pub.pem"
+          K="-key $RUNNER_TEMP/k.pem -pq-key $RUNNER_TEMP/pq.pem"
+          go run ./cmd/receipt sign $K ../testdata/receipts/verified.jsonl > "$RUNNER_TEMP/verified.json"
+          go run ./cmd/receipt sign $K ../testdata/receipts/stale-green.jsonl > "$RUNNER_TEMP/stale.json"
+          go run ./cmd/receipt pubkey $K > "$RUNNER_TEMP/pub.pem"   # P-384 + ML-DSA-65 bundle
           sed 's/"payload":"ey/"payload":"ez/' "$RUNNER_TEMP/verified.json" > "$RUNNER_TEMP/tampered.json"
       - name: VERIFIED receipt passes and is posted
         id: ok

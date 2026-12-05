@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -40,7 +39,7 @@ type Server struct {
 	netSeq map[string]int          // sandbox id -> last proxy event seq recorded
 	snapAt map[string]time.Time    // sandbox id -> when the last snapshot was taken
 	pols   map[string]EgressPolicy // sandbox id -> its registered policy (for re-registration)
-	signer *ecdsa.PrivateKey       // signs receipts
+	signer receipt.Keys            // signs receipts (ECDSA P-384 + ML-DSA-65)
 	public string                  // base URL for Replay links in receipts (optional)
 }
 
@@ -70,10 +69,19 @@ func main() {
 	if keyPath == "" {
 		keyPath = ".cache/receipt-key.pem"
 	}
-	if s.signer, err = receipt.LoadOrCreateKey(keyPath); err != nil {
+	if s.signer.EC, err = receipt.LoadOrCreateKey(keyPath); err != nil {
 		log.Fatalf("receipt key: %v", err)
 	}
-	log.Printf("receipt signing key %s (%s, keyid %s)", keyPath, receipt.Alg, receipt.KeyID(&s.signer.PublicKey))
+	pqPath := os.Getenv("CUBICLE_RECEIPT_PQ_KEY")
+	if pqPath == "" {
+		pqPath = strings.TrimSuffix(keyPath, ".pem") + "-mldsa.pem"
+	}
+	if s.signer.PQ, err = receipt.LoadOrCreatePQKey(pqPath); err != nil {
+		log.Fatalf("receipt ML-DSA key: %v", err)
+	}
+	pub := s.signer.Public()
+	log.Printf("receipt signing keys %s (%s, keyid %s) and %s (%s, keyid %s)", keyPath, receipt.Alg, receipt.KeyID(pub.EC),
+		pqPath, receipt.AlgPQ, receipt.KeyIDPQ(pub.PQ))
 	log.Printf("audit log dir %s", dir)
 	if s.egress.Enabled() {
 		log.Printf("egress proxy admin %s", s.egress.URL)
@@ -99,7 +107,7 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("POST /sandboxes/{id}/accept", s.accept)
 	m.HandleFunc("GET /receipt-key.pem", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/x-pem-file")
-		w.Write(receipt.PublicPEM(&s.signer.PublicKey))
+		w.Write(receipt.PublicPEM(s.signer.Public()))
 	})
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	return s.auth(m)

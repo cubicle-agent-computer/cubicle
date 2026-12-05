@@ -2,6 +2,17 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.15.0 (5 Dec 2026)
+- **Post-quantum receipt signatures** (PLAN §4.6 item 3): receipts (format `cubicle.receipt/v2`) carry an ECDSA P-384 signature and an **ML-DSA-65** signature over the same DSSE payload, and the payload lists both. A verifier holding both keys requires both: stripping the ML-DSA signature, corrupting it, or re-signing with ECDSA alone all fail. v1 receipts still verify with an ECDSA-only key.
+- **First dependency:** `github.com/cloudflare/circl` v1.6.5 (with golang.org/x/crypto and x/sys) in the API module only; the proxy and MCP server stay dependency-free. Keys use standard PKCS#8/SPKI encodings.
+- `GET /receipt-key.pem` returns the public bundle (P-384 + ML-DSA-65). New `receipt pubkey` command; `receipt sign` gains `-pq-key`. `CUBICLE_RECEIPT_PQ_KEY` sets the key (default: next to the ECDSA key). The in-cluster install mounts both keys from the Secret. The GitHub Action and its test workflow use the bundle.
+- The CBOM and `docs/security/crypto.md` list ML-DSA-65 and circl; the vendor-question answer is now "yes, hybrid".
+- **Checks:**
+  - `make unit`: dual sign and verify, key-file round trips, and rejection of a stripped, corrupted or ECDSA-only (downgraded) signature, wrong keys, and an ECDSA-only verifier on a v2 receipt. The CBOM test requires both algorithms.
+  - `make accept-e2e` and `make incluster-e2e`: the bundle holds both keys, and the in-cluster API's signed receipt verifies against the pinned bundle.
+  - The receipt Action passes on this PR with the bundle.
+  - `make check` passes.
+
 ## v0.14.0 (5 Dec 2026)
 - **In-cluster install** (`deploy/`, Kustomize; there's no Helm on this machine and Kustomize ships with kubectl). `deploy/base` holds the sandbox namespace and policies, the egress proxy, the **control API as a pod**, and the sandbox template with its warm pool. `deploy/overlays/local` adds the gVisor RuntimeClass and the echo fixture. `infra/local/deploy.sh` (was `egress.sh`, now `make deploy`) builds both images, creates the secrets and applies the overlay. `up.sh` uses it.
 - **The API in-cluster** runs as non-root on a read-only root with a service account that can only claim sandboxes, read sandboxes and pods, exec, and delete pods in `cubicle-sandboxes`, plus read the `kubernetes` Service. Audit logs go on a PersistentVolume, and the receipt key comes from a Secret.

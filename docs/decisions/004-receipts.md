@@ -5,7 +5,7 @@
 ## Signing
 - **Format:** a DSSE envelope (`payloadType`, base64 `payload`, `signatures[]`), the same format in-toto and Sigstore use. The signature covers the payload type and exact payload bytes, so reformatting the JSON can't break or forge it.
 - **Algorithm:** ECDSA P-384 with SHA-384, in Go's standard library and in CNSA 2.0's list for the classical half. `sig_alg` is inside the signed payload as well as next to the signature, so a verifier can't be talked into a weaker algorithm.
-- **Post-quantum:** ML-DSA-65 is planned as a second signature in the same envelope (PLAN §4.6 item 3). Go has no standard-library ML-DSA yet, and we keep zero dependencies, so it waits for that or for the first pilot to ask.
+- **Post-quantum (v0.15):** every envelope also carries an ML-DSA-65 signature (FIPS 204) over the same DSSE bytes, with the context string `cubicle.receipt`. Go has no standard-library ML-DSA, so this uses **cloudflare/circl v1.6.5**, the API module's first dependency (it pulls in golang.org/x/crypto and x/sys). The payload lists both algorithms in `sig_algs`, and a verifier holding both public keys requires both signatures. That blocks stripping the ML-DSA signature, and it blocks re-signing with ECDSA alone if ECDSA is ever broken. ECDSA-only v1 receipts still verify, but only for a verifier without an ML-DSA key. Keys are standard PKCS#8/SPKI with the ML-DSA OID; OpenSSL 3.5+ can read them.
 - **Keys:** locally a PKCS#8 file (`CUBICLE_RECEIPT_KEY`, created with mode 0600). On AWS this moves to the customer's KMS. Verifiers pin the public key; the Action and `cmd/accept` never fetch it at run time.
 
 ## Acceptance manifest

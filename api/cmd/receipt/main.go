@@ -1,8 +1,9 @@
 // Command receipt builds, signs and verifies Cubicle receipts.
 //
 //	receipt [-claim TEXT] [-format text|markdown|json] log.jsonl   receipt for an audit log
-//	receipt sign -key key.pem [-claim TEXT] log.jsonl > receipt.json   signed (DSSE) receipt
-//	receipt verify -pub pub.pem [-format text|markdown|json] receipt.json
+//	receipt sign -key key.pem [-pq-key mldsa.pem] [-claim TEXT] log.jsonl > receipt.json   signed (DSSE) receipt
+//	receipt verify -pub bundle.pem [-format text|markdown|json] receipt.json   (bundle: P-384 key, plus ML-DSA-65 key if any)
+//	receipt pubkey -key key.pem [-pq-key mldsa.pem] > bundle.pem
 //
 // Exit codes: 0 VERIFIED, 1 UNVERIFIED or FLAGGED, 2 usage, 3 integrity or signature failure.
 package main
@@ -25,16 +26,34 @@ func die(code int, msg ...any) {
 func main() {
 	mode := "show"
 	args := os.Args[1:]
-	if len(args) > 0 && (args[0] == "sign" || args[0] == "verify") {
+	if len(args) > 0 && (args[0] == "sign" || args[0] == "verify" || args[0] == "pubkey") {
 		mode, args = args[0], args[1:]
 	}
 	fs := flag.NewFlagSet(mode, flag.ExitOnError)
 	claim := fs.String("claim", "", "the agent's own summary, checked against the record")
 	format := fs.String("format", "text", "text | markdown | json")
 	key := fs.String("key", "", "sign: P-384 private key (PKCS#8 PEM; created if missing)")
-	pub := fs.String("pub", "", "verify: P-384 public key (PEM)")
+	pub := fs.String("pub", "", "verify: public key bundle (PEM: P-384, and ML-DSA-65 to require it)")
+	pqKey := fs.String("pq-key", "", "sign/pubkey: ML-DSA-65 private key (PKCS#8 PEM; created if missing)")
 	replay := fs.String("replay-url", "", "link to the session's Replay")
 	fs.Parse(args)
+	keys := func() receipt.Keys {
+		k, err := receipt.LoadOrCreateKey(*key)
+		if err != nil {
+			die(2, err)
+		}
+		ks := receipt.Keys{EC: k}
+		if *pqKey != "" {
+			if ks.PQ, err = receipt.LoadOrCreatePQKey(*pqKey); err != nil {
+				die(2, err)
+			}
+		}
+		return ks
+	}
+	if mode == "pubkey" {
+		os.Stdout.Write(receipt.PublicPEM(keys().Public()))
+		return
+	}
 	if fs.NArg() != 1 {
 		die(2, "usage: receipt [sign -key K | verify -pub P] [-claim TEXT] [-format F] <file>")
 	}
@@ -66,11 +85,7 @@ func main() {
 			r.ReplayURL = *replay
 		}
 		if mode == "sign" {
-			k, err := receipt.LoadOrCreateKey(*key)
-			if err != nil {
-				die(2, err)
-			}
-			env, err := receipt.Sign(r, k)
+			env, err := receipt.Sign(r, keys())
 			if err != nil {
 				die(2, err)
 			}
