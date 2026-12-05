@@ -5,7 +5,7 @@ k() { kubectl -n "$SANDBOX_NS" "$@"; }
 now() { date +%s.%N; }
 
 # Hardened Sandbox: gVisor, non-root, no capabilities, no privilege escalation,
-# no service-account token, no service env links. Network is denied by sandbox-policy.yaml.
+# no service-account token, no service env links. Network is denied by deploy/base/sandbox-policy.yaml.
 sandbox_yaml() {
 cat <<YAML
 apiVersion: agents.x-k8s.io/v1beta1
@@ -64,7 +64,7 @@ wait_isolated() {
   return 1
 }
 
-# The egress proxy (infra/local/egress.yaml): fixed ClusterIP for sandboxes, NodePort admin for the API.
+# The egress proxy (deploy/base/egress.yaml): fixed ClusterIP for sandboxes, NodePort admin for the API.
 EGRESS_PROXY=http://10.96.0.100:3128
 # egress_env: point the control API at the proxy's admin API (call before starting it).
 egress_env() {

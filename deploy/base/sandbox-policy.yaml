@@ -1,0 +1,28 @@
+# Sandboxes live in their own namespace with no network in or out by default.
+# The egress proxy (egress.yaml) is the only allowed exit (allow-egress-proxy below).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cubicle-sandboxes
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: cubicle-sandboxes
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Sandboxes may open TCP to the proxy port, and nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-egress-proxy, namespace: cubicle-sandboxes}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cubicle-system}}
+      podSelector: {matchLabels: {app: cubicle-egress}}
+    ports: [{protocol: TCP, port: 3128}]

@@ -25,3 +25,24 @@ func TestChainAndTamper(t *testing.T) {
 		t.Fatal("edited log should fail the chain check")
 	}
 }
+
+func TestResumeAfterRestart(t *testing.T) {
+	dir := t.TempDir()
+	r1, _ := NewRecorder(dir)
+	r1.Record("s", Event{Type: "session_start"}, Event{Type: "exec", Command: "a"})
+	r2, _ := NewRecorder(dir) // a new process
+	if _, err := r2.Record("s", Event{Type: "exec", Command: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := Read(r2.Path("s"))
+	if err != nil || len(evs) != 3 || evs[2].Seq != 3 {
+		t.Fatalf("chain after restart: %v, %d events", err, len(evs))
+	}
+	// A tampered log is never extended.
+	b, _ := os.ReadFile(r2.Path("s"))
+	os.WriteFile(r2.Path("s"), []byte(strings.Replace(string(b), `"command":"a"`, `"command":"x"`, 1)), 0o644)
+	r3, _ := NewRecorder(dir)
+	if _, err := r3.Record("s", Event{Type: "exec"}); err == nil {
+		t.Fatal("appended to a broken log")
+	}
+}

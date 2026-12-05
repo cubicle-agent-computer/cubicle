@@ -1,0 +1,101 @@
+# The control API, in-cluster. It drives sandboxes through kubectl with a narrowly scoped
+# service account, keeps audit logs on a volume, signs receipts with a key from a Secret,
+# and reaches the egress proxy's admin API by service name.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: cubicle-api, namespace: cubicle-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: cubicle-api, namespace: cubicle-sandboxes}
+rules:
+- apiGroups: ["extensions.agents.x-k8s.io"]
+  resources: ["sandboxclaims"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: ["agents.x-k8s.io"]
+  resources: ["sandboxes"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch", "delete"]
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: cubicle-api, namespace: cubicle-sandboxes}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cubicle-api}
+subjects: [{kind: ServiceAccount, name: cubicle-api, namespace: cubicle-system}]
+---
+# Only to read the Kubernetes API's ClusterIP, which the isolation gate probes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: cubicle-api-probe, namespace: default}
+rules:
+- apiGroups: [""]
+  resources: ["services"]
+  resourceNames: ["kubernetes"]
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: cubicle-api-probe, namespace: default}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cubicle-api-probe}
+subjects: [{kind: ServiceAccount, name: cubicle-api, namespace: cubicle-system}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: cubicle-audit, namespace: cubicle-system}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cubicle-api, namespace: cubicle-system}
+spec:
+  replicas: 1 # the recorder's chain state is per process
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: cubicle-api}}
+  template:
+    metadata: {labels: {app: cubicle-api}}
+    spec:
+      serviceAccountName: cubicle-api
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: api
+        image: cubicle-api:dev
+        imagePullPolicy: IfNotPresent
+        env:
+        - {name: CUBICLE_ADDR, value: "0.0.0.0:8787"}
+        - {name: CUBICLE_AUDIT_DIR, value: /data/audit}
+        - {name: CUBICLE_RECEIPT_KEY, value: /keys/receipt-key.pem}
+        - {name: CUBICLE_EGRESS_URL, value: "http://egress-admin.cubicle-system.svc:9090"}
+        - {name: HOME, value: /tmp} # kubectl's cache
+        - name: CUBICLE_API_KEY
+          valueFrom: {secretKeyRef: {name: cubicle-api, key: api-key}}
+        - name: CUBICLE_EGRESS_TOKEN
+          valueFrom: {secretKeyRef: {name: egress-admin, key: token}}
+        ports: [{containerPort: 8787}]
+        readinessProbe: {httpGet: {path: /healthz, port: 8787}, periodSeconds: 2}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: ["ALL"]}
+        volumeMounts:
+        - {name: audit, mountPath: /data}
+        - {name: keys, mountPath: /keys, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+      volumes:
+      - {name: audit, persistentVolumeClaim: {claimName: cubicle-audit}}
+      - {name: keys, secret: {secretName: cubicle-receipt-key, defaultMode: 0440}}
+      - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cubicle-api, namespace: cubicle-system}
+spec:
+  selector: {app: cubicle-api}
+  ports: [{name: http, port: 8787, targetPort: 8787}]

@@ -2,6 +2,17 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.14.0 (5 Dec 2026)
+- **In-cluster install** (`deploy/`, Kustomize; there's no Helm on this machine and Kustomize ships with kubectl). `deploy/base` holds the sandbox namespace and policies, the egress proxy, the **control API as a pod**, and the sandbox template with its warm pool. `deploy/overlays/local` adds the gVisor RuntimeClass and the echo fixture. `infra/local/deploy.sh` (was `egress.sh`, now `make deploy`) builds both images, creates the secrets and applies the overlay. `up.sh` uses it.
+- **The API in-cluster** runs as non-root on a read-only root with a service account that can only claim sandboxes, read sandboxes and pods, exec, and delete pods in `cubicle-sandboxes`, plus read the `kubernetes` Service. Audit logs go on a PersistentVolume, and the receipt key comes from a Secret.
+- **Fixed:** after an API restart, the recorder started a new hash chain on top of an existing log, which broke verification. It now continues the existing chain, and it refuses to append to a log that doesn't verify.
+- **Checks:**
+  - `make unit`: chain resume after a restart, and refusal on a tampered log.
+  - New `make incluster-e2e` (in `make check`): RBAC allows claims and exec and denies secrets, pod creation, other namespaces and warm-pool deletion. Through the in-cluster API: create, allowlisted egress by service name, a VERIFIED receipt, and signing with the key from the Secret. After an API restart the receipt is still there and the chain verifies.
+  - Escape suite E19: sandboxes can't reach the control API pod.
+  - `make check` passes on a fresh cluster.
+- **Known limit:** the API keeps live sandbox handles in memory, so after a restart those sandboxes can't be driven (their receipts can still be read). One replica only.
+
 ## v0.13.0 (5 Dec 2026)
 - **Python SDK** (`sdk/python`, standard library only, Python 3.9+) and **TypeScript SDK** (`sdk/typescript`, global `fetch`, no dependencies; Node 22.6+ runs the source directly). Both cover create (allowlist, learn mode, secrets), exec, files, receipts (also signed), acceptance, the policy proposal, revoke and destroy. API errors become `CubicleError` with the status code. Not published to PyPI or npm yet.
 - **Check:** new `make sdk-e2e` (in `make check`). Python: exec, files, a VERIFIED receipt with the claim, the acceptance manifest, a signed envelope, the public key, the context manager destroying the sandbox, a 404 afterwards, and the receipt still readable. TypeScript: the same core calls plus allowlisted egress and Revoke, with the REVOKED line on the receipt. `make check` passes.

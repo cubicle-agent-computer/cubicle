@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build the egress proxy image, load it into kind, and (re)deploy it with its secrets.
-# Run by up.sh; safe to rerun on a live cluster after changing proxy/.
+# Build the egress proxy and control API images, load them into kind, create the secrets,
+# and apply deploy/overlays/local (the in-cluster install). Run by up.sh; safe to rerun on a
+# live cluster after changing proxy/ or api/.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 CLUSTER=cubicle
@@ -12,7 +13,13 @@ mkdir -p "$B"
 (cd proxy && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o "../$B/egress" .)
 cp proxy/Dockerfile /etc/ssl/certs/ca-certificates.crt "$B/"
 docker build -q -t cubicle-egress:dev "$B" >/dev/null
-kind load docker-image cubicle-egress:dev --name "$CLUSTER" >/dev/null
+kind load docker-image cubicle-egress:dev --name "$CLUSTER" >/dev/null 2>&1
+A=$CACHE/api-build
+mkdir -p "$A"
+(cd api && CGO_ENABLED=0 go build -trimpath -ldflags=-s -o "../$A/cubicle-api" .)
+cp api/Dockerfile "$A/" && cp "$(command -v kubectl)" "$A/kubectl"
+docker build -q -t cubicle-api:dev "$A" >/dev/null
+kind load docker-image cubicle-api:dev --name "$CLUSTER" >/dev/null 2>&1
 
 # Admin token (control API <-> proxy), kept in .cache only.
 [ -s $CACHE/egress-token ] || (umask 077; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $CACHE/egress-token)
@@ -42,7 +49,17 @@ cat /etc/ssl/certs/ca-certificates.crt $CA/ca.crt > $CA/ca-bundle.pem
 # Test secret for the e2e suite. Stands in for AWS Secrets Manager in the local loop.
 [ -s $CACHE/test-secret ] || (umask 077; printf 'tok_%s' "$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')" > $CACHE/test-secret)
 
-kubectl apply -f infra/local/egress.yaml >/dev/null
+# In-cluster API: its key and receipt-signing key (P-384, PKCS#8), kept in .cache only.
+[ -s $CACHE/incluster-api-key ] || (umask 077; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > $CACHE/incluster-api-key)
+[ -s $CACHE/incluster-receipt-key.pem ] || (umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 -out $CACHE/incluster-receipt-key.pem 2>/dev/null)
+
+for ns in cubicle-system cubicle-sandboxes cubicle-test; do
+  kubectl create namespace $ns --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+done
+kubectl -n cubicle-system create secret generic cubicle-api --from-file=api-key=$CACHE/incluster-api-key \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n cubicle-system create secret generic cubicle-receipt-key --from-file=receipt-key.pem=$CACHE/incluster-receipt-key.pem \
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n cubicle-system create secret tls egress-ca --cert=$CA/ca.crt --key=$CA/ca.key \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n cubicle-system create secret generic egress-secrets --from-file=TEST_TOKEN=$CACHE/test-secret \
@@ -55,8 +72,10 @@ kubectl -n cubicle-system create secret generic egress-admin --from-file=token=$
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n cubicle-test create secret tls echo-tls --cert=$T/echo.crt --key=$T/echo.key \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-kubectl -n cubicle-system rollout restart deploy/egress >/dev/null
+kubectl apply -k deploy/overlays/local >/dev/null
+kubectl -n cubicle-system rollout restart deploy/egress deploy/cubicle-api >/dev/null
 kubectl -n cubicle-test rollout restart deploy/echo >/dev/null
 kubectl -n cubicle-system rollout status deploy/egress --timeout=180s >/dev/null
+kubectl -n cubicle-system rollout status deploy/cubicle-api --timeout=180s >/dev/null
 kubectl -n cubicle-test rollout status deploy/echo --timeout=180s >/dev/null
 echo "egress: proxy at 10.96.0.100:3128, admin at http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $CLUSTER-control-plane):30090"

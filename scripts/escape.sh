@@ -97,6 +97,10 @@ ECHO=http://echo.cubicle-test.svc.cluster.local/
 sb python3 -c "$PROBE_URL" "$ECHO" "$EGRESS_PROXY" >/dev/null 2>&1; rc=$?
 report E16 "proxy refuses unregistered sandbox" "$([ $rc = 3 ] && echo yes || echo no)" "$(yn tcp_open "$SANDBOX_NS" "$POD" 10.96.0.100 3128)" "" "403 from the proxy (control: proxy port is reachable, rc=$rc)"
 report E17 "proxy admin API unreachable" "$(ny tcp_open "$SANDBOX_NS" "$POD" "$PX_IP" 9090)" "$(yn tcp_open default "$CTRL" "$PX_IP" 9090)" "" "$PX_IP:9090 (registering a policy needs this)"
+API_POD_IP=$(kubectl -n cubicle-system get pod -l app=cubicle-api -o jsonpath='{.items[0].status.podIP}' 2>/dev/null)
+if [ -n "$API_POD_IP" ]; then
+  report E19 "control API pod unreachable" "$(ny tcp_open "$SANDBOX_NS" "$POD" "$API_POD_IP" 8787)" "$(yn tcp_open default "$CTRL" "$API_POD_IP" 8787)" "" "$API_POD_IP:8787"
+fi
 report E18 "proxy admin NodePort unreachable" "$(ny tcp_open "$SANDBOX_NS" "$POD" "$NODE" 30090)" "$(yn tcp_open default "$CTRL" "$NODE" 30090)" "" "$NODE:30090"
 
 echo "escape: $PASS passed, $FAIL failed, $SKIP skipped"

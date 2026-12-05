@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Create a FRESH local cluster: kind + gVisor (RuntimeClass "sandbox-local") + agent-sandbox controller
-# + the egress proxy.
+# + Cubicle (deploy/overlays/local).
 # Uses its own kubeconfig (.cache/kubeconfig), so ~/.kube/config is never touched.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -46,13 +46,10 @@ docker exec -i "$NODE" sh -c 'cat >> /etc/containerd/config.toml' <<TOML
 TOML
 docker exec "$NODE" systemctl restart containerd
 kubectl wait --for=condition=Ready node --all --timeout=180s
-kubectl apply -f infra/local/runtimeclass.yaml
-kubectl apply -f infra/local/sandbox-policy.yaml
 
 # 5. agent-sandbox controller.
 kubectl apply --server-side -f "$AS" >/dev/null
 kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=300s
-# 6. Egress proxy (the only exit), then the warm pool.
-infra/local/egress.sh
-kubectl apply -f infra/local/sandbox-pool.yaml
+# 6. Cubicle itself (deploy/overlays/local): policies, egress proxy, control API, warm pool.
+infra/local/deploy.sh
 echo "up: cluster '$CLUSTER' ready (KUBECONFIG=$KUBECONFIG)"

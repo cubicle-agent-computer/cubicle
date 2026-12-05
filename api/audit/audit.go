@@ -92,7 +92,16 @@ func (r *Recorder) Record(sandbox string, evs ...Event) ([]Event, error) {
 	defer r.mu.Unlock()
 	c := r.chains[sandbox]
 	if c == nil {
+		// First write since this process started: continue an existing log's chain (the
+		// API may have restarted mid-session). A log that doesn't verify is never extended.
 		c = &chain{}
+		old, err := Read(r.Path(sandbox))
+		if err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("audit log %s: %w (not appending)", sandbox, err)
+		}
+		if n := len(old); n > 0 {
+			c.seq, c.prev = old[n-1].Seq, old[n-1].Hash
+		}
 		r.chains[sandbox] = c
 	}
 	f, err := os.OpenFile(r.Path(sandbox), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)

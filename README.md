@@ -10,16 +10,17 @@ Requires Docker, kind, kubectl and make. `make up` downloads pinned gVisor and a
 ```bash
 make up      # fresh kind cluster + gVisor RuntimeClass "sandbox-local" + agent-sandbox controller
 make smoke   # create a hardened sandbox, prove it's sandboxed and isolated, exec, write/read a file, delete
-make escape  # escape suite: 18 checks (host, cluster, public internet, egress proxy) from inside a sandbox, each with a control that must succeed
+make escape  # escape suite: 19 checks (host, cluster, public internet, egress proxy) from inside a sandbox, each with a control that must succeed
 make api-e2e # control API end to end: auth, warm create < 2 s, isolation at hand-out, exec, files, destroy
 make mcp-e2e # MCP server over stdio: protocol, all 5 tools, an agent-style write/test task
 make receipt-e2e # recorder + receipts: stale green, false claims, completeness, hash chain
 make egress-e2e  # egress proxy: allowlist, CONNECT, private-address refusal, Learning mode, receipt network section
 make secrets-e2e # secret injection (placeholder in, real value out, scrubbed on the way back) and Revoke
 make accept-e2e  # acceptance manifest run by Cubicle, signed receipts, backdated-edit detection, Replay, compare, export
+make incluster-e2e # the in-cluster install: RBAC, API in a pod, audit volume survives a restart
 make sdk-e2e     # Python and TypeScript SDKs against the live API
 make tf-check    # terraform fmt (and validate once the AWS provider is installed) for infra/aws
-make egress  # rebuild and redeploy the egress proxy on a live cluster
+make deploy  # rebuild the proxy and API images and re-apply deploy/overlays/local on a live cluster
 make demo    # interview prototypes from a real recorded session: .cache/demo/{replay.html,receipt.txt,evidence.html}
 make check   # unit + tf-check + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e + secrets-e2e + accept-e2e (required before every release)
 ```
@@ -57,6 +58,9 @@ Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies
 - **Redacted diagnostic export:** `go run ./api/cmd/export log.jsonl` prints allowlisted metadata only (no commands, paths, hosts or output; identifiers are keyed hashes the customer can match back), so it can be read before it's sent.
 - **AWS install:** [infra/aws](infra/aws/README.md) is the Terraform module for the customer's account. Passes `terraform validate`; not yet applied.
 
+## In-cluster install
+`deploy/base` is the Kustomize install: sandbox namespace and policies, the egress proxy, the control API (a pod with a service account limited to sandbox claims and exec in `cubicle-sandboxes`, audit logs on a volume, receipt key from a Secret), and the sandbox template with its warm pool. `deploy/overlays/local` adds the gVisor RuntimeClass and the echo test fixture; `infra/local/deploy.sh` builds the images, creates the secrets and applies it. An EKS overlay comes with the AWS work. The test suites also start a host-run API, which talks to the same cluster.
+
 ## SDKs
 Python and TypeScript, no dependencies: see [sdk/README.md](sdk/README.md).
 
@@ -84,7 +88,7 @@ Python and TypeScript, no dependencies: see [sdk/README.md](sdk/README.md).
 make down    # delete the cluster
 ```
 
-Layout: `infra/local` (kind cluster) · `infra/aws` (Terraform) · `api/` (Go control API) · `proxy/` (egress proxy) · `mcp/` (MCP server) · `scripts/` · `docs/decisions/` (technical decision records).
+Layout: `deploy/` (Kustomize install) · `infra/local` (kind cluster) · `infra/aws` (Terraform) · `api/` (Go control API) · `proxy/` (egress proxy) · `mcp/` (MCP server) · `scripts/` · `docs/decisions/` (technical decision records).
 
 ## Releases
 Every code change goes through the same steps: a branch, a PR to `main`, `make check` passing, a `CHANGELOG.md` entry that names the check, then a tagged GitHub release. Nothing reaches `main` outside a release.
