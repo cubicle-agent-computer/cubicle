@@ -17,6 +17,7 @@ make receipt-e2e # recorder + receipts: stale green, false claims, completeness,
 make egress-e2e  # egress proxy: allowlist, CONNECT, private-address refusal, Learning mode, receipt network section
 make secrets-e2e # secret injection (placeholder in, real value out, scrubbed on the way back) and Revoke
 make accept-e2e  # acceptance manifest run by Cubicle, signed receipts, backdated-edit detection, Replay, compare, export
+make sdk-e2e     # Python and TypeScript SDKs against the live API
 make tf-check    # terraform fmt (and validate once the AWS provider is installed) for infra/aws
 make egress  # rebuild and redeploy the egress proxy on a live cluster
 make demo    # interview prototypes from a real recorded session: .cache/demo/{replay.html,receipt.txt,evidence.html}
@@ -55,6 +56,9 @@ Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies
 - **Baseline vs candidate:** `go run ./api/cmd/compare [-pub key.pem] base cand` compares two runs of the same manifest (logs or signed receipts) and exits 1 on any regression.
 - **Redacted diagnostic export:** `go run ./api/cmd/export log.jsonl` prints allowlisted metadata only (no commands, paths, hosts or output; identifiers are keyed hashes the customer can match back), so it can be read before it's sent.
 - **AWS install:** [infra/aws](infra/aws/README.md) is the Terraform module for the customer's account. Passes `terraform validate`; not yet applied.
+
+## SDKs
+Python and TypeScript, no dependencies: see [sdk/README.md](sdk/README.md).
 
 ## MCP server
 `mcp/` is a stdio MCP server with tools `create_sandbox`, `run_command`, `write_file`, `read_file`, `get_receipt` and `destroy_sandbox`. `get_receipt` lets the agent check its own work before it reports done. It calls the control API (`CUBICLE_URL`, `CUBICLE_API_KEY`). To use it with Claude Code, see [docs/demo.md](docs/demo.md).

@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.13.0 (5 Dec 2026)
+- **Python SDK** (`sdk/python`, standard library only, Python 3.9+) and **TypeScript SDK** (`sdk/typescript`, global `fetch`, no dependencies; Node 22.6+ runs the source directly). Both cover create (allowlist, learn mode, secrets), exec, files, receipts (also signed), acceptance, the policy proposal, revoke and destroy. API errors become `CubicleError` with the status code. Not published to PyPI or npm yet.
+- **Check:** new `make sdk-e2e` (in `make check`). Python: exec, files, a VERIFIED receipt with the claim, the acceptance manifest, a signed envelope, the public key, the context manager destroying the sandbox, a 404 afterwards, and the receipt still readable. TypeScript: the same core calls plus allowlisted egress and Revoke, with the REVOKED line on the receipt. `make check` passes.
+
 ## v0.12.0 (5 Dec 2026)
 - **Key exchange on every connection** (PLAN §4.6 item 2): for tunnelled HTTPS the proxy now reads the server's plaintext ServerHello (it never decrypts) and records the TLS version and key-exchange group. Receipts list the key exchanges and add a **classical-only** line for each destination without a post-quantum hybrid (TLS 1.2, or TLS 1.3 with a classical group). Intercepted connections are checked on both legs. This doesn't change the verdict.
 - **Proxy restarts no longer strand sandboxes:** the proxy reports a boot id, and the control API re-registers every live sandbox's policy when it changes (polled every 2 s; until then the sandbox simply has no egress). The audit log records an `egress_resync` event.

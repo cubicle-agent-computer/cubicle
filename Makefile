@@ -2,7 +2,7 @@
 export DOCKER_HOST ?= unix:///var/run/docker.sock
 export KUBECONFIG := $(CURDIR)/.cache/kubeconfig
 
-.PHONY: up down egress smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e tf-check unit demo check
+.PHONY: up down egress smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e tf-check unit demo check
 up:
 	infra/local/up.sh
 egress:
@@ -33,6 +33,9 @@ secrets-e2e:
 accept-e2e:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/accept-e2e.sh
+sdk-e2e:
+	@test -f $(KUBECONFIG) || $(MAKE) up
+	scripts/sdk-e2e.sh
 demo:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/demo-artifacts.sh
@@ -42,4 +45,4 @@ tf-check:
 unit:
 	cd api && go vet ./... && go test ./...
 	cd proxy && go vet ./... && go test -race ./...
-check: unit tf-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e
+check: unit tf-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e

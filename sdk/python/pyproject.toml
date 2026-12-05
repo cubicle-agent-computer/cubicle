@@ -1,0 +1,11 @@
+[project]
+name = "cubicle"
+version = "0.13.0"
+description = "Cubicle SDK: a sandboxed computer for every AI agent, with receipts"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

@@ -1,0 +1,9 @@
+{
+  "name": "@cubicle/sdk",
+  "version": "0.13.0",
+  "description": "Cubicle SDK: a sandboxed computer for every AI agent, with receipts",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "engines": { "node": ">=22.6" }
+}
