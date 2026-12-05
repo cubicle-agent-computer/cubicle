@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -178,7 +179,7 @@ func TestLearnModeAndTunnelAndRevoke(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(evs) != 2 || evs[0].Decision != "learned" || evs[1].TLS != "tunnel" || evs[1].Reason != "revoked" {
+	if len(evs) != 2 || evs[0].Decision != "learned" || evs[1].TLS != "tunnel; not TLS" || evs[1].Reason != "revoked" {
 		t.Fatalf("events: %+v", evs)
 	}
 	// After revoke the source is unregistered again.
@@ -189,6 +190,45 @@ func TestLearnModeAndTunnelAndRevoke(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 403 {
 		t.Fatalf("after revoke: %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestTunnelRecordsServerKX(t *testing.T) {
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "hi") }))
+	defer up.Close()
+	port := up.Listener.Addr().(*net.TCPAddr).Port
+	st, px := harness(t, "127.0.0.1")
+	st.Register("127.0.0.1", Policy{Sandbox: "sbx-kx", Allow: []string{fmt.Sprintf("127.0.0.1:%d", port)}})
+	for _, tc := range []struct {
+		curves []tls.CurveID
+		max    uint16
+		want   string
+	}{
+		{nil, 0, "tunnel; TLS1.3 X25519MLKEM768"},
+		{[]tls.CurveID{tls.X25519}, 0, "tunnel; TLS1.3 X25519"},
+		{nil, tls.VersionTLS12, "tunnel; TLS1.2"},
+	} {
+		c := client(px)
+		c.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true, CurvePreferences: tc.curves, MaxVersion: tc.max}
+		resp, err := c.Get(up.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		c.CloseIdleConnections()
+		var got string
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if evs := st.Events("sbx-kx", 0); len(evs) > 0 {
+				got = evs[len(evs)-1].TLS
+				if got == tc.want {
+					break
+				}
+			}
+		}
+		if got != tc.want {
+			t.Errorf("want %q, got %q", tc.want, got)
+		}
 	}
 }
 

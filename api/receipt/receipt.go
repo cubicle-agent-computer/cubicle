@@ -38,11 +38,14 @@ type NetHost struct {
 }
 
 type Network struct {
-	Mode    string    // enforce | learn; "" means no egress proxy (no network at all)
-	KX      []string  // TLS key exchanges seen on intercepted connections, e.g. X25519MLKEM768
-	Allowed []NetHost // reached and on the allowlist
-	Learned []NetHost // learn mode: reached, but would be blocked under enforce
-	Blocked []NetHost
+	Mode string   // enforce | learn; "" means no egress proxy (no network at all)
+	KX   []string // TLS key exchanges seen, e.g. "client X25519MLKEM768" (intercepted) or "server X25519" (tunnel)
+	// Classical: destinations whose TLS had no post-quantum hybrid key exchange (TLS 1.2,
+	// or TLS 1.3 with a classical group). Listed, not a verdict change (PLAN §4.6 item 2).
+	Classical []string
+	Allowed   []NetHost // reached and on the allowlist
+	Learned   []NetHost // learn mode: reached, but would be blocked under enforce
+	Blocked   []NetHost
 }
 
 type Receipt struct {
@@ -103,7 +106,7 @@ func Build(evs []audit.Event, claim string) Receipt {
 	r := Receipt{Events: len(evs), Claim: claim}
 	files := map[string]bool{}
 	nets := map[string]map[string]*NetHost{"allowed": {}, "learned": {}, "blocked": {}}
-	uses, kx := map[string]int{}, map[string]bool{}
+	uses, kx, classical := map[string]int{}, map[string]bool{}, map[string]string{}
 	var grants []string
 	for _, e := range evs {
 		if r.Sandbox == "" {
@@ -144,11 +147,10 @@ func Build(evs []audit.Event, claim string) Receipt {
 			for _, n := range e.Secrets {
 				uses[n]++
 			}
-			if strings.HasPrefix(e.TLS, "intercepted") {
-				for _, part := range strings.Split(e.TLS, ";")[1:] {
-					if f := strings.Fields(part); len(f) == 2 && f[1] != "" {
-						kx[f[0]+" "+f[1]] = true
-					}
+			for leg, g := range tlsGroups(e.TLS) {
+				kx[leg+" "+g] = true
+				if !strings.Contains(g, "MLKEM") && !strings.Contains(g, "Kyber") {
+					classical[k] = leg + " " + g
 				}
 			}
 		case "file":
@@ -185,6 +187,10 @@ func Build(evs []audit.Event, claim string) Receipt {
 		r.Network.KX = append(r.Network.KX, k)
 	}
 	sort.Strings(r.Network.KX)
+	for h, g := range classical {
+		r.Network.Classical = append(r.Network.Classical, h+" ("+g+")")
+	}
+	sort.Strings(r.Network.Classical)
 	r.ConfigEdits = dedupe(r.ConfigEdits)
 
 	var fresh []Check
@@ -270,6 +276,32 @@ func (r Receipt) Markdown() string {
 	return b.String()
 }
 
+// tlsGroups reads the proxy's TLS field: "intercepted; client G; upstream G" or
+// "tunnel; TLS1.3 G" / "tunnel; TLS1.2". It returns leg -> group.
+func tlsGroups(t string) map[string]string {
+	out := map[string]string{}
+	parts := strings.Split(t, ";")
+	switch strings.TrimSpace(parts[0]) {
+	case "intercepted":
+		for _, part := range parts[1:] {
+			if f := strings.Fields(part); len(f) == 2 {
+				out[f[0]] = f[1]
+			}
+		}
+	case "tunnel":
+		if len(parts) > 1 {
+			f := strings.Fields(parts[1])
+			switch {
+			case len(f) == 2 && f[0] == "TLS1.3":
+				out["server"] = f[1]
+			case len(f) == 1 && f[0] == "TLS1.2":
+				out["server"] = "TLS1.2"
+			}
+		}
+	}
+	return out
+}
+
 func dedupe(xs []string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -329,6 +361,9 @@ func (r Receipt) Text() string {
 	}
 	if len(nw.KX) > 0 {
 		fmt.Fprintf(&b, "TLS key exchange   %s\n", strings.Join(nw.KX, ", "))
+	}
+	for _, c := range nw.Classical {
+		fmt.Fprintf(&b, "  ⚠ classical-only key exchange: %s\n", c)
 	}
 	if len(r.Secrets) == 0 {
 		fmt.Fprintf(&b, "Secrets            none granted\n")

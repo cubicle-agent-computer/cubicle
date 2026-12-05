@@ -36,11 +36,12 @@ type Server struct {
 	smu    map[string]*sync.Mutex         // per-sandbox: serialises snapshot diffs
 	ips    map[string]string              // sandbox id -> pod IP (the proxy's identity for it)
 	egress *Egress
-	nmu    sync.Mutex           // serialises network-event pulls
-	netSeq map[string]int       // sandbox id -> last proxy event seq recorded
-	snapAt map[string]time.Time // sandbox id -> when the last snapshot was taken
-	signer *ecdsa.PrivateKey    // signs receipts
-	public string               // base URL for Replay links in receipts (optional)
+	nmu    sync.Mutex              // serialises network-event pulls
+	netSeq map[string]int          // sandbox id -> last proxy event seq recorded
+	snapAt map[string]time.Time    // sandbox id -> when the last snapshot was taken
+	pols   map[string]EgressPolicy // sandbox id -> its registered policy (for re-registration)
+	signer *ecdsa.PrivateKey       // signs receipts
+	public string                  // base URL for Replay links in receipts (optional)
 }
 
 func main() {
@@ -62,7 +63,7 @@ func main() {
 	}
 	s := &Server{kube: Kube{Namespace: "cubicle-sandboxes", Pool: "python-pool"}, key: key, rec: rec,
 		pods: map[string]string{}, snap: map[string]map[string]FileInfo{}, smu: map[string]*sync.Mutex{},
-		ips: map[string]string{}, netSeq: map[string]int{}, snapAt: map[string]time.Time{},
+		ips: map[string]string{}, netSeq: map[string]int{}, snapAt: map[string]time.Time{}, pols: map[string]EgressPolicy{},
 		public: os.Getenv("CUBICLE_PUBLIC_URL"),
 		egress: &Egress{URL: os.Getenv("CUBICLE_EGRESS_URL"), Token: os.Getenv("CUBICLE_EGRESS_TOKEN")}}
 	keyPath := os.Getenv("CUBICLE_RECEIPT_KEY")
@@ -76,6 +77,7 @@ func main() {
 	log.Printf("audit log dir %s", dir)
 	if s.egress.Enabled() {
 		log.Printf("egress proxy admin %s", s.egress.URL)
+		go s.watchEgress(2 * time.Second)
 	} else {
 		log.Printf("no egress proxy configured: sandboxes get no network")
 	}
@@ -199,6 +201,9 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	if s.egress.Enabled() {
 		if ip, err = s.kube.PodIP(ctx, pod); err == nil {
 			err = s.egress.Register(ctx, ip, EgressPolicy{Sandbox: id, Mode: req.Mode, Allow: req.Allow, Secrets: req.Secrets})
+			s.mu.Lock()
+			s.pols[id] = EgressPolicy{Sandbox: id, Mode: req.Mode, Allow: req.Allow, Secrets: req.Secrets}
+			s.mu.Unlock()
 		}
 		if err != nil {
 			s.kube.Release(context.Background(), id)
@@ -312,6 +317,7 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 	delete(s.smu, id)
 	delete(s.ips, id)
 	delete(s.snapAt, id)
+	delete(s.pols, id)
 	s.mu.Unlock()
 	s.rec.Record(id, audit.Event{Type: "session_end"})
 	w.WriteHeader(http.StatusNoContent)
@@ -402,9 +408,49 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	delete(s.smu, id)
 	delete(s.ips, id)
 	delete(s.snapAt, id)
+	delete(s.pols, id)
 	s.mu.Unlock()
 	s.rec.Record(id, audit.Event{Type: "revoke", Time: start.UTC(), DurationMs: netMs, RevokeKillMs: killMs, Closed: closed})
 	reply(w, http.StatusOK, map[string]any{"network_cut_ms": netMs, "killed_ms": killMs, "connections_closed": closed})
+}
+
+// watchEgress re-registers every live sandbox when the proxy restarts (it keeps policies
+// in memory). Until then those sandboxes have no egress at all: the failure is closed.
+func (s *Server) watchEgress(every time.Duration) {
+	known := ""
+	for range time.Tick(every) {
+		boot, err := s.egress.Boot(context.Background())
+		if err != nil || boot == known {
+			continue
+		}
+		if known == "" {
+			known = boot
+			continue
+		}
+		known = boot
+		s.mu.Lock()
+		type reg struct {
+			id, ip string
+			p      EgressPolicy
+		}
+		var regs []reg
+		for id, p := range s.pols {
+			regs = append(regs, reg{id, s.ips[id], p})
+		}
+		s.mu.Unlock()
+		s.nmu.Lock()
+		for _, r := range regs {
+			err := s.egress.Register(context.Background(), r.ip, r.p)
+			s.netSeq[r.id] = 0 // the new proxy numbers events from 1
+			reason := "egress proxy restarted; policy re-registered"
+			if err != nil {
+				reason = "egress proxy restarted; re-registration failed: " + err.Error()
+			}
+			s.rec.Record(r.id, audit.Event{Type: "egress_resync", Reason: reason})
+		}
+		s.nmu.Unlock()
+		log.Printf("egress proxy restarted (boot %s): re-registered %d sandbox(es)", boot, len(regs))
+	}
 }
 
 // recordNetwork pulls the sandbox's new connection events from the proxy into its audit log.

@@ -113,8 +113,10 @@ func (st *State) tunnel(w http.ResponseWriter, ses *session, ev *Event, addr str
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { ev.BytesUp, _ = io.Copy(up, buf); up.Close(); client.Close(); wg.Done() }()
-	go func() { ev.BytesDown, _ = io.Copy(client, up); up.Close(); client.Close(); wg.Done() }()
+	sniff := &headRecorder{r: up, max: 4096}
+	go func() { ev.BytesDown, _ = io.Copy(client, sniff); up.Close(); client.Close(); wg.Done() }()
 	wg.Wait()
+	ev.TLS = "tunnel; " + serverKX(sniff.head())
 	reason := ""
 	if ses.isRevoked() {
 		reason = "revoked"

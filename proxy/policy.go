@@ -86,7 +86,7 @@ type Event struct {
 	BytesUp    int64     `json:"bytes_up"`
 	BytesDown  int64     `json:"bytes_down"`
 	DurationMs int64     `json:"duration_ms"`
-	TLS        string    `json:"tls,omitempty"` // "tunnel" (end to end, not inspected) or the key exchange used
+	TLS        string    `json:"tls,omitempty"` // "tunnel; TLS1.3 <group>" (end to end, header read only) or "intercepted; client <g>; upstream <g>"
 	Secrets    []string  `json:"secrets,omitempty"`
 }
 

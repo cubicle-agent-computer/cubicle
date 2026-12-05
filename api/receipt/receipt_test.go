@@ -126,6 +126,27 @@ func TestAcceptance(t *testing.T) {
 	}
 }
 
+func TestKeyExchange(t *testing.T) {
+	n := func(host, tls string) audit.Event {
+		return audit.Event{Type: "network", Host: host, Port: 443, Decision: "allowed", TLS: tls}
+	}
+	r := Build([]audit.Event{
+		{Type: "session_start", Mode: "enforce"}, file(1, "a.py"), ex(2, "pytest", 0),
+		n("pypi.org", "tunnel; TLS1.3 X25519MLKEM768"),
+		n("old.example", "tunnel; TLS1.2"),
+		n("api.example", "tunnel; TLS1.3 X25519"),
+		n("gh.example", "intercepted; client X25519; upstream X25519MLKEM768"),
+		n("plain", "tunnel; not TLS"),
+	}, "")
+	want := []string{"api.example:443 (server X25519)", "gh.example:443 (client X25519)", "old.example:443 (server TLS1.2)"}
+	if r.Verdict != Verified || strings.Join(r.Network.Classical, "|") != strings.Join(want, "|") {
+		t.Fatalf("classical = %v (verdict %s)", r.Network.Classical, r.Verdict)
+	}
+	if !strings.Contains(r.Text(), "⚠ classical-only key exchange: old.example:443 (server TLS1.2)") {
+		t.Fatalf("text:\n%s", r.Text())
+	}
+}
+
 func TestIsCheckNegatives(t *testing.T) {
 	for _, cmd := range []string{"python3 app.py", "echo pytest-like", "cat tsconfig.json", "ls test"} {
 		if IsCheck(cmd) {

@@ -56,6 +56,17 @@ echo "$rc" | grep -q "✓ $E:80" && echo "$rc" | grep -q "✓ $E:443" || fail "r
 echo "$rc" | grep -q "✗ example.com:80" && echo "$rc" | grep -q "✗ 169.254.169.254:80" || fail "receipt missing blocked hosts: $rc"
 ok "receipt" "FLAGGED, 2 reached, $(echo "$rc" | grep -c '  ✗ ') blocked listed"
 
+# The proxy restarts: the API notices and re-registers the live sandbox.
+kubectl -n cubicle-system rollout restart deploy/egress >/dev/null
+kubectl -n cubicle-system rollout status deploy/egress --timeout=120s >/dev/null
+for _ in $(seq 1 30); do r=$(probe "$ID" "http://$E/"); [ "${r%%	*}" = 0 ] && break; sleep 1; done
+[ "${r%%	*}" = 0 ] || fail "sandbox lost egress after a proxy restart: $r"
+grep -q '"type":"egress_resync"' "$CUBICLE_AUDIT_DIR/$ID.jsonl" || fail "no egress_resync event"
+c "$URL/sandboxes/$ID/receipt?format=text" | grep -q "✓ $E:80  (2," || fail "post-restart traffic not recorded"
+ok "proxy restart" "re-registered, traffic recorded again"
+r=$(probe "$ID" "https://$E/"); c "$URL/sandboxes/$ID/receipt?format=text" | grep -q "TLS key exchange.*server X25519MLKEM768" || fail "tunnel key exchange not recorded"
+ok "tunnel key exchange" "server X25519MLKEM768 recorded"
+
 # Internet through the proxy (optional: needs the cluster to have internet).
 out=$(c -X POST "$URL/sandboxes" -d '{"allow": ["pypi.org", "files.pythonhosted.org"]}')
 ID2=$(echo "$out" | j 'd["id"]') || fail "create: $out"; IDS+=("$ID2")

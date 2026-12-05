@@ -9,7 +9,9 @@
 package main
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"log"
@@ -62,8 +64,13 @@ func main() {
 	log.Fatal(srv.ListenAndServe())
 }
 
+// bootID changes on every start. Registrations live in memory, so the control API watches
+// it and re-registers every live sandbox after a restart.
+var bootID = func() string { b := make([]byte, 8); rand.Read(b); return hex.EncodeToString(b) }()
+
 func adminRoutes(st *State, token string) http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /v1/boot", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(bootID)) })
 	m.HandleFunc("PUT /v1/sandboxes/{ip}", func(w http.ResponseWriter, r *http.Request) {
 		ip, err := netip.ParseAddr(r.PathValue("ip"))
 		var p Policy

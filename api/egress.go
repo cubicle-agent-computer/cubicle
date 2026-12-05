@@ -74,6 +74,25 @@ func (e *Egress) do(ctx context.Context, method, path string, body any, out any)
 	return nil
 }
 
+// Boot returns the proxy's boot id; it changes when the proxy restarts.
+func (e *Egress) Boot(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", e.URL+"/v1/boot", nil)
+	req.Header.Set("Authorization", "Bearer "+e.Token)
+	resp, err := e.c.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("egress boot: %s", resp.Status)
+	}
+	b := make([]byte, 64)
+	n, _ := resp.Body.Read(b)
+	return string(b[:n]), nil
+}
+
 func (e *Egress) Register(ctx context.Context, ip string, p EgressPolicy) error {
 	return e.do(ctx, "PUT", "/v1/sandboxes/"+ip, p, nil)
 }

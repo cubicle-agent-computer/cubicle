@@ -15,5 +15,5 @@ One in-cluster forward proxy (`proxy/`) is the only exit from `cubicle-sandboxes
 ## Known limits (v0)
 - Events are pulled after each command, so a connection still open when a receipt is built shows up on the next pull.
 - Only TCP via HTTP CONNECT or plain HTTP. Raw TCP and UDP (other than to the proxy) are blocked by NetworkPolicy.
-- One proxy replica. Restarting it drops registrations; the API doesn't re-register yet.
-- The TLS key exchange of tunnelled connections isn't visible (end to end). Intercepted connections (v0.9) will record it.
+- One proxy replica. A restart drops registrations in memory; the API sees the new boot id within about 2 s and re-registers (v0.12). Until then those sandboxes have no egress (fails closed).
+- For tunnelled connections the proxy reads only the server's plaintext ServerHello to record the TLS version and key-exchange group (v0.12). It never decrypts a tunnel.

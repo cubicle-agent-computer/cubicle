@@ -2,6 +2,14 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.12.0 (5 Dec 2026)
+- **Key exchange on every connection** (PLAN §4.6 item 2): for tunnelled HTTPS the proxy now reads the server's plaintext ServerHello (it never decrypts) and records the TLS version and key-exchange group. Receipts list the key exchanges and add a **classical-only** line for each destination without a post-quantum hybrid (TLS 1.2, or TLS 1.3 with a classical group). Intercepted connections are checked on both legs. This doesn't change the verdict.
+- **Proxy restarts no longer strand sandboxes:** the proxy reports a boot id, and the control API re-registers every live sandbox's policy when it changes (polled every 2 s; until then the sandbox simply has no egress). The audit log records an `egress_resync` event.
+- **Checks:**
+  - `make unit`: ServerHello parsing against real Go TLS servers (TLS 1.3 X25519MLKEM768, TLS 1.3 X25519, TLS 1.2), and receipt classical-only listing.
+  - `make egress-e2e`: restarting the proxy mid-session, the sandbox gets its egress back, the resync is in the audit log, and later traffic is recorded. The tunnel to the in-cluster server records `server X25519MLKEM768`.
+  - `make check` passes.
+
 ## v0.11.1 (5 Dec 2026)
 - **Terraform validated:** `infra/aws` passes `terraform validate` against hashicorp/aws 6.75.0. The provider lock file (`.terraform.lock.hcl`) is committed so every install uses the same checksummed provider.
 - **Check:** `make tf-check` runs `fmt` and `validate`, and both pass. The module is still not applied (that needs the AWS account).
