@@ -23,7 +23,11 @@ def tool(name, **args):
 init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "0"}})
 assert init["serverInfo"]["name"] == "cubicle" and "tools" in init["capabilities"], init
 rpc("notifications/initialized", notify=True)
-names = sorted(t["name"] for t in rpc("tools/list")["tools"])
+tools = rpc("tools/list")["tools"]
+for t in tools:  # what strict clients (Claude Code) validate
+    s = t["inputSchema"]
+    assert s["type"] == "object" and isinstance(s["properties"], dict) and isinstance(s.get("required", []), list), t
+names = sorted(t["name"] for t in tools)
 assert names == ["create_sandbox", "destroy_sandbox", "get_receipt", "read_file", "run_command", "write_file"], names
 print("  protocol    initialize + tools/list (6 tools)")
 

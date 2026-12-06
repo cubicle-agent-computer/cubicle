@@ -45,6 +45,9 @@ func envOr(k, d string) string {
 }
 
 func schema(props map[string]any, req ...string) map[string]any {
+	if req == nil {
+		req = []string{} // MCP clients require an array here, never null
+	}
 	return map[string]any{"type": "object", "properties": props, "required": req}
 }
 
