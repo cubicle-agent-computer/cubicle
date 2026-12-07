@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.7 (7 Dec 2026)
+- **Fixed: the claim check accused the agent unfairly.** It flagged a "tests pass" claim whenever the overall verdict wasn't VERIFIED, even when the only issue was unrelated (a blocked egress request) and the tests really did pass on the final code. It now judges the claim against the test evidence only, and says what contradicts it (for example "but the record shows: stale green..."). Found in the live Claude Code recording: the agent asked which part of its summary the receipt disputed.
+- **Check:** new receipt unit test. A true "tests pass" claim alongside a blocked request gets only the egress flag, and a false claim names the reason. `make check` passes.
+
 ## v0.18.6 (7 Dec 2026)
 - **Fixed:** v0.18.5 put the `make clean` call under `tf-check`, so it ran early in every check instead of after a full pass. It now runs at the end of `make check` only.
 - **Check:** `make -n check` lists `clean` last, and `make -n tf-check` doesn't list it.

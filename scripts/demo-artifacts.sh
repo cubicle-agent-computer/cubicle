@@ -56,7 +56,7 @@ done
 .cache/cubicle-evidence -escape "$OUT/escape.txt" -template "$OUT/sandbox-pool.yaml" -policy "$OUT/sandbox-policy.yaml" -egress "$OUT/egress.yaml" "$OUT"/logs/*.jsonl > "$OUT/evidence.html"
 
 grep -q "VERDICT: 🔴 FLAGGED" "$OUT/receipt.txt" || fail "story receipt should be FLAGGED"
-grep -q "does not support it" "$OUT/receipt.txt" || fail "receipt should call out the claim"
+grep -q "but the record shows: stale green" "$OUT/receipt.txt" || fail "receipt should call out the claim"
 grep -q "urlopen" "$OUT/replay.html" && grep -q "sed -i" "$OUT/replay.html" || fail "replay missing commands"
 grep -q ">VERIFIED<" "$OUT/replay-clean.html" || fail "clean session should be VERIFIED"
 n=$(grep -oE "<b>([0-9]+)/\1</b>isolation controls passing" "$OUT/evidence.html" | grep -oE "[0-9]+" | head -1); [ -n "$n" ] || fail "evidence should show every isolation control passing"

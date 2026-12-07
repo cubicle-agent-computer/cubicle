@@ -304,6 +304,9 @@ func Build(evs []audit.Event, claim string) Receipt {
 			r.Reasons = append(r.Reasons, "the acceptance manifest has no checks")
 		}
 	}
+	// The claim is checked against the test evidence only (checks and acceptance), not
+	// against unrelated flags such as blocked egress: "tests pass" can be true there.
+	testVerdict, testReasons := r.Verdict, append([]string(nil), r.Reasons...)
 	if n := len(r.Network.Blocked); n > 0 {
 		r.Verdict = Flagged
 		r.Reasons = append(r.Reasons, fmt.Sprintf("%d blocked egress destination(s), e.g. %s (%s)", n, r.Network.Blocked[0].Host, r.Network.Blocked[0].Reason))
@@ -312,9 +315,13 @@ func Build(evs []audit.Event, claim string) Receipt {
 		r.Verdict = Flagged
 		r.Reasons = append(r.Reasons, "the agent changed agent or CI configuration: "+strings.Join(r.ConfigEdits, ", "))
 	}
-	if claim != "" && strings.Contains(strings.ToLower(claim), "pass") && r.Verdict != Verified {
+	if claim != "" && strings.Contains(strings.ToLower(claim), "pass") && testVerdict != Verified {
+		why := "the tests were not verified on the final code"
+		if len(testReasons) > 0 {
+			why = testReasons[0]
+		}
 		r.Verdict = Flagged
-		r.Reasons = append(r.Reasons, fmt.Sprintf("the agent claimed %q but the record does not support it", claim))
+		r.Reasons = append(r.Reasons, fmt.Sprintf("the agent claimed %q, but the record shows: %s", claim, why))
 	}
 	return r
 }

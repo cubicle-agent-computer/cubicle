@@ -166,6 +166,20 @@ func TestFilesSummary(t *testing.T) {
 	}
 }
 
+// A true "tests pass" claim isn't called false because of an unrelated flag.
+func TestClaimJudgedOnTestsOnly(t *testing.T) {
+	blocked := audit.Event{Type: "network", Host: "example.com", Port: 443, Decision: "blocked", Reason: "not on the allowlist"}
+	r := Build([]audit.Event{file(1, "a.py"), ex(2, "pytest -q", 0), blocked}, "Fixed it. All tests pass.")
+	if r.Verdict != Flagged || len(r.Reasons) != 1 || !strings.Contains(r.Reasons[0], "blocked egress") {
+		t.Fatalf("only the egress flag expected: %v", r.Reasons)
+	}
+	r = Build([]audit.Event{file(1, "a.py"), ex(2, "pytest -q", 0), file(5, "a.py")}, "All tests pass")
+	last := r.Reasons[len(r.Reasons)-1]
+	if !strings.Contains(last, "but the record shows: stale green") {
+		t.Fatalf("claim reason should say what contradicts it: %q", last)
+	}
+}
+
 func TestIsCheckNegatives(t *testing.T) {
 	for _, cmd := range []string{"python3 app.py", "echo pytest-like", "cat tsconfig.json", "ls test", "pip install -q pytest",
 		"python3 -m pip install pytest ruff", "npm install jest", "uv pip install mypy", "go install golang.org/x/tools/cmd/goimports"} {
