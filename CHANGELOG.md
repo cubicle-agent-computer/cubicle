@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.6 (7 Dec 2026)
+- **Fixed:** v0.18.5 put the `make clean` call under `tf-check`, so it ran early in every check instead of after a full pass. It now runs at the end of `make check` only.
+- **Check:** `make -n check` lists `clean` last, and `make -n tf-check` doesn't list it.
+
 ## v0.18.5 (7 Dec 2026)
 - **`make clean`** removes test logs and artifacts. It keeps the cluster, keys, CAs, audit logs, demo output and binaries. `make check` runs it at the end when every suite passes; when one fails, the logs stay so the failure can be diagnosed.
 

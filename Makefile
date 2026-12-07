@@ -62,9 +62,9 @@ chart-check:
 tf-check:
 	terraform -chdir=infra/aws fmt -check -recursive
 	@if [ -d infra/aws/.terraform ]; then terraform -chdir=infra/aws validate; else echo "tf-check: validate skipped (run 'terraform -chdir=infra/aws init -backend=false' once to install the AWS provider)"; fi
-	@$(MAKE) --no-print-directory clean  # passed: drop the logs (they are kept when something fails)
 unit:
 	cd api && go vet ./... && go test ./...
 	cd proxy && go vet ./... && go test -race ./...
 	cd aws && go vet ./... && go test ./...
 check: unit tf-check chart-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e incluster-e2e aws-e2e tf-local
+	@$(MAKE) --no-print-directory clean  # passed: drop the logs (they are kept when something fails)
