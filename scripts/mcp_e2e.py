@@ -50,6 +50,8 @@ tool("run_command", sandbox_id=sid, command="sed -i 's/a - b/a + b/' /tmp/app/ca
 assert "VERIFIED" in tool("get_receipt", sandbox_id=sid), "re-run should verify"
 print("  receipt     get_receipt: VERIFIED -> edit -> FLAGGED (stale green) -> re-run -> VERIFIED")
 assert tool("read_file", sandbox_id=sid, path="/tmp/app/calc.py").startswith("def add")
+tool("write_file", sandbox_id=sid, path="/workspace/new/deep/dir/x.txt", content="nested")  # parents created
+assert tool("read_file", sandbox_id=sid, path="/workspace/new/deep/dir/x.txt") == "nested"
 res = json.loads(tool("run_command", sandbox_id=sid, command="exit 3"))
 assert res["exit_code"] == 3, res
 print("  tools       read_file ok, exit code returned")

@@ -112,7 +112,8 @@ func (k Kube) Exec(ctx context.Context, pod, cmd string) (ExecResult, error) {
 }
 
 func (k Kube) WriteFile(ctx context.Context, pod, path string, data io.Reader) (ExecResult, error) {
-	return k.run(ctx, data, "exec", "-i", pod, "--", "sh", "-c", `cat > "$1"`, "_", path)
+	// Create missing parent directories, as an agent expects (reported by Claude Code in the demo).
+	return k.run(ctx, data, "exec", "-i", pod, "--", "sh", "-c", `mkdir -p "$(dirname "$1")" && cat > "$1"`, "_", path)
 }
 
 func (k Kube) ReadFile(ctx context.Context, pod, path string) (ExecResult, error) {

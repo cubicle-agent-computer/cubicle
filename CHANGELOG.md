@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.4 (7 Dec 2026)
+- **`write_file` creates missing parent directories.** Claude Code reported this during the live demo recording: writing `/workspace/pkg/mod.py` failed with "Directory nonexistent" until it ran `mkdir -p` itself.
+- **Check:** `make mcp-e2e` writes to and reads back a file three new directories deep. `make check` passes.
+
 ## v0.18.3 (6 Dec 2026)
 - **Fixed: Claude Code rejected the MCP tool list.** `create_sandbox` has no required arguments, and the server sent `"required": null`, which strict clients refuse ("expected array"). It now sends `[]`.
 - **Check:** `make mcp-e2e` now checks every tool's input schema the way Claude Code does (`required` must be a list), and `claude mcp get cubicle` reports Connected.
