@@ -2,6 +2,9 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.5 (7 Dec 2026)
+- **`make clean`** removes test logs and artifacts. It keeps the cluster, keys, CAs, audit logs, demo output and binaries. `make check` runs it at the end when every suite passes; when one fails, the logs stay so the failure can be diagnosed.
+
 ## v0.18.4 (7 Dec 2026)
 - **`write_file` creates missing parent directories.** Claude Code reported this during the live demo recording: writing `/workspace/pkg/mod.py` failed with "Directory nonexistent" until it ran `mkdir -p` itself.
 - **Check:** `make mcp-e2e` writes to and reads back a file three new directories deep. `make check` passes.
