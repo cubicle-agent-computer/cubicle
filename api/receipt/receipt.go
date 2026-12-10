@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DattDixit/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/audit"
 )
 
 const (

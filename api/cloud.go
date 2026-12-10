@@ -12,8 +12,8 @@ import (
 	"log"
 	"time"
 
-	"github.com/DattDixit/cubicle/api/audit"
-	"github.com/DattDixit/cubicle/aws"
+	"github.com/cubicle-agent-computer/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/aws"
 )
 
 // kmsSigner is a crypto.Signer backed by an AWS KMS ECC_NIST_P384 key. The private key

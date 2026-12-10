@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DattDixit/cubicle/api/receipt"
+	"github.com/cubicle-agent-computer/cubicle/api/receipt"
 )
 
 type Row struct{ What, Base, Cand, Note string }

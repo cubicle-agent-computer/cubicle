@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/DattDixit/cubicle/api/audit"
-	"github.com/DattDixit/cubicle/api/compare"
-	"github.com/DattDixit/cubicle/api/receipt"
+	"github.com/cubicle-agent-computer/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/compare"
+	"github.com/cubicle-agent-computer/cubicle/api/receipt"
 )
 
 func load(p, pub string) receipt.Receipt {

@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.9 (10 Dec 2026)
+- **Go modules renamed to `github.com/cubicle-agent-computer/cubicle/...`** (`api`, `aws`, `mcp`, `proxy`), matching the repository's new home, so `go get` on the new path works. No behaviour change.
+- **Check:** no `DattDixit` references remain in tracked files; `gofmt -l` is clean; `go build`, `go vet` and `go test` pass in all four modules.
+
 ## v0.18.8 (10 Dec 2026)
 - **Open source under Apache-2.0.** Added `LICENSE` (the unmodified Apache License 2.0 text) and a License section in the README. The repository moved to [cubicle-agent-computer/cubicle](https://github.com/cubicle-agent-computer/cubicle); the old URL redirects.
 - **Check:** `LICENSE` matches apache.org/licenses/LICENSE-2.0.txt byte for byte, and GitHub detects the license as Apache-2.0.

@@ -19,11 +19,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DattDixit/cubicle/api/audit"
-	"github.com/DattDixit/cubicle/api/learn"
-	"github.com/DattDixit/cubicle/api/receipt"
-	"github.com/DattDixit/cubicle/api/replay"
-	"github.com/DattDixit/cubicle/aws"
+	"github.com/cubicle-agent-computer/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/learn"
+	"github.com/cubicle-agent-computer/cubicle/api/receipt"
+	"github.com/cubicle-agent-computer/cubicle/api/replay"
+	"github.com/cubicle-agent-computer/cubicle/aws"
 )
 
 type Server struct {

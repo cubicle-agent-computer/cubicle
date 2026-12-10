@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DattDixit/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/audit"
 )
 
 var t0 = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DattDixit/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/audit"
 )
 
 func TestRedactLeaksNothing(t *testing.T) {

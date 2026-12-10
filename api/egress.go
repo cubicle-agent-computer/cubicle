@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/DattDixit/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/audit"
 )
 
 // Egress is the control API's client for the egress proxy's admin API. With no URL set,

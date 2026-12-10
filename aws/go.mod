@@ -1,3 +1,3 @@
-module github.com/DattDixit/cubicle/aws
+module github.com/cubicle-agent-computer/cubicle/aws
 
 go 1.26

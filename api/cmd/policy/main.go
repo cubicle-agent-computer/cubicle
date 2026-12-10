@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/DattDixit/cubicle/api/audit"
-	"github.com/DattDixit/cubicle/api/learn"
+	"github.com/cubicle-agent-computer/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/learn"
 )
 
 func main() {

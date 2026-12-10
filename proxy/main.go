@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DattDixit/cubicle/aws"
+	"github.com/cubicle-agent-computer/cubicle/aws"
 )
 
 func main() {

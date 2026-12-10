@@ -24,7 +24,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DattDixit/cubicle/aws"
+	"github.com/cubicle-agent-computer/cubicle/aws"
 )
 
 // Placeholder is what the agent sees and sends instead of a secret's value.

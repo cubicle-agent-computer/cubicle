@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DattDixit/cubicle/api/audit"
-	"github.com/DattDixit/cubicle/api/receipt"
+	"github.com/cubicle-agent-computer/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/receipt"
 )
 
 func acc(codes ...int) receipt.Receipt {

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/DattDixit/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/audit"
 )
 
 type Host struct {
