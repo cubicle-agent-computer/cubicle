@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.13 (10 Dec 2026)
+- **Pull request template.** New PRs open with the release checklist from CONTRIBUTING.md: what changed, the check that proves it, `make check`, a CHANGELOG entry, and no secrets in the diff. Docs only, no code change.
+- **Check:** after merge, GitHub's community profile lists a pull request template. This PR was opened from a fork, which also tests that CI works for outside contributions.
+
 ## v0.18.12 (10 Dec 2026)
 - **README rewritten for open source.** It removes the stale "private until released" note and adds badges, a why-Cubicle section, an architecture diagram, a curl and Claude Code quickstart, SDK examples, the verdict table, collapsible CLI, configuration and make-target references, deployment notes, an honest project-status table, and Contributing, Security and License sections. Docs only, no code change.
 - **Check:** every relative link in the README resolves to a file in the repo; the CLI usage lines match each command's own usage comment; the API table matches the routes in `api/main.go`.
