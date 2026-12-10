@@ -1,112 +1,311 @@
+<div align="center">
+
 # Cubicle
 
-Every agent gets its own computer. You see everything it does.
+**Every agent gets its own computer. You see everything it does.**
 
-Early work in progress. Private until it's released as open source.
+Isolated sandboxes for AI agents, with a signed, verifiable receipt of what each agent actually did.
 
-## Local dev loop
-Requires Docker, kind, kubectl and make. `make up` downloads pinned gVisor and agent-sandbox releases, both checksum- or version-pinned.
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/cubicle-agent-computer/cubicle?sort=semver)](https://github.com/cubicle-agent-computer/cubicle/releases)
+[![CI](https://github.com/cubicle-agent-computer/cubicle/actions/workflows/receipt-action.yml/badge.svg)](https://github.com/cubicle-agent-computer/cubicle/actions/workflows/receipt-action.yml)
+[![Go](https://img.shields.io/badge/go-1.26-00ADD8.svg)](api/go.mod)
 
-```bash
-make api     # run the control API on the host (demo / manual use), wired to the cluster
-make up      # fresh kind cluster + gVisor RuntimeClass "sandbox-local" + agent-sandbox controller
-make smoke   # create a hardened sandbox, prove it's sandboxed and isolated, exec, write/read a file, delete
-make escape  # escape suite: 19 checks (host, cluster, public internet, egress proxy) from inside a sandbox, each with a control that must succeed
-make api-e2e # control API end to end: auth, warm create < 2 s, isolation at hand-out, exec, files, destroy
-make mcp-e2e # MCP server over stdio: protocol, all 5 tools, an agent-style write/test task
-make receipt-e2e # recorder + receipts: stale green, false claims, completeness, hash chain
-make egress-e2e  # egress proxy: allowlist, CONNECT, private-address refusal, Learning mode, receipt network section
-make secrets-e2e # secret injection (placeholder in, real value out, scrubbed on the way back) and Revoke
-make accept-e2e  # acceptance manifest run by Cubicle, signed receipts, backdated-edit detection, Replay, compare, export
-make incluster-e2e # the in-cluster install: RBAC, API in a pod, audit volume survives a restart
-make sdk-e2e     # Python and TypeScript SDKs against the live API
-make tf-check    # terraform fmt (and validate once the AWS provider is installed) for infra/aws
-make deploy  # rebuild the proxy and API images and helm upgrade the chart on a live cluster
-make chart-check # helm lint with default and local values
-make aws-e2e     # S3 audit shipping (Object Lock), KMS receipt signing, Secrets Manager injection and rotation, against the local AWS stand-in
-make tf-local    # terraform apply + checks + destroy of infra/aws against the local AWS stand-in
-make video   # a recorded run of the demo story (real outputs, scripted agent steps) as .cache/demo/cubicle-demo.mp4
-make demo    # interview prototypes from a real recorded session: .cache/demo/{replay.html,receipt.txt,evidence.html}
-make check   # unit + tf-check + smoke + escape + api-e2e + mcp-e2e + receipt-e2e + egress-e2e + secrets-e2e + accept-e2e (required before every release)
+[Quickstart](#quickstart) · [How it works](#how-it-works) · [Features](#features) · [API](#control-api) · [Deploy](#deployment) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+</div>
+
+---
+
+## Why Cubicle
+
+AI coding agents now install packages, run commands, call APIs and open pull requests. When one reports *"done, all tests pass"*, you have two bad options: trust it, or redo the work yourself.
+
+Cubicle gives each agent a disposable, locked-down computer and records everything that happens inside it. At the end of the run you get a **receipt**: a tamper-evident, signed account of every command, file change, network request and secret use, with a verdict that is computed from the record, never taken from the agent's word.
+
+- **Isolated by default.** Each sandbox runs under gVisor on Kubernetes, with no network except a deny-by-default egress proxy.
+- **Evidence, not claims.** A hash-chained audit log catches *stale green* (code changed after the last passing test) and claims that contradict the record.
+- **Secrets stay outside.** The agent gets a placeholder. The real value is swapped in at the proxy, for one approved host, and never enters the sandbox.
+- **Fits your workflow.** Use it from Claude Code and other MCP clients, from the Python and TypeScript SDKs, or over plain HTTP, and gate pull requests on the receipt with a GitHub Action.
+
+> **Status:** pre-1.0 and under active development. The API may change between releases. See [Project status](#project-status) for what is and isn't production-ready.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["AI agent<br/>(Claude Code, SDK, HTTP)"] -->|MCP / REST| API["Control API"]
+    API -->|exec, files| S["Sandbox pod<br/>gVisor, no DNS"]
+    S -->|only route out| P["Egress proxy<br/>deny by default"]
+    P -->|allowlisted hosts| I(("Internet"))
+    API --> L[("Hash-chained<br/>audit log")]
+    P --> L
+    L --> R["Signed receipt<br/>+ Replay"]
+    R --> G["GitHub Action<br/>PR gate"]
 ```
 
-## Recorder and receipts
-The API writes a hash-chained JSONL audit log per sandbox to `CUBICLE_AUDIT_DIR` (default `.cache/audit`, S3 later). Each log records every command, plus every file change, found by diffing the guest filesystem after each command, so edits made by scripts are caught too.
-- `GET /sandboxes/{id}/receipt?claim=...&format=text` returns the receipt. It still works after the sandbox is destroyed.
-- `go run ./api/cmd/receipt [-claim TEXT] log.jsonl` exits 0 for Verified, 1 otherwise, and 3 if the log was tampered with.
-- **Signed receipts:** `?format=signed` returns a DSSE envelope with two signatures: ECDSA P-384 and ML-DSA-65 (post-quantum). Keys are `CUBICLE_RECEIPT_KEY` and `CUBICLE_RECEIPT_PQ_KEY`, created if missing, and `GET /receipt-key.pem` returns the public bundle. `receipt verify -pub bundle.pem receipt.json` checks it offline and requires both. `receipt sign -key k.pem -pq-key pq.pem log.jsonl` signs a log, and `receipt pubkey` prints the bundle.
-- **Acceptance manifest:** the customer, not the agent, says what "done" means. `POST /sandboxes/{id}/accept` with `{"version": 1, "workdir": "/repo", "checks": [{"name": "tests", "run": "pytest -q"}]}` runs each check as Cubicle on the final tree, records the tree digest before and after, and the manifest decides the verdict: FLAGGED if a check fails or changes the tree, UNVERIFIED if files change afterwards. `go run ./api/cmd/accept -sandbox ID -manifest .cubicle.json -pub pinned.pem` does this from CI and verifies the signature. The manifest is JSON, which is also valid YAML.
-- **Replay:** `GET /sandboxes/{id}/replay` is the session timeline (commands, checks, files, network, secrets, revoke, acceptance). Receipts link to it when `CUBICLE_PUBLIC_URL` is set.
-- **On pull requests:** `.github/actions/receipt` verifies a signed receipt against your pinned key, posts it as a PR comment (updated in place), and fails the check unless it's VERIFIED. `.github/workflows/receipt-action.yml` shows how and tests it.
-- File changes are timed by the file's mtime, but never earlier than the previous snapshot, so an agent can't hide an edit by backdating it (`touch -d`).
+1. **Create.** The agent asks for a sandbox, optionally with an egress allowlist and secret grants. A warm pod is handed out only after Cubicle confirms from inside that the network deny holds.
+2. **Work.** Commands and file reads and writes go through the control API. After every command, Cubicle diffs the guest filesystem, so edits made by scripts are recorded too.
+3. **Control.** All outbound traffic goes through the egress proxy, which enforces the allowlist, refuses private and cloud-metadata addresses, injects secrets and logs every attempt.
+4. **Prove.** The receipt turns the log into a verdict. Your own acceptance checks can run *as Cubicle* on the final code, and the result is signed with a classical and a post-quantum key.
 
-The verdicts: **Verified** means a check ran after the last edit and passed. **Unverified** means no check ran, or the checks are "stale green" (files changed after the last check). **Flagged** means a check failed on the final code, or the agent's claim contradicts the record.
+## Features
 
-## Egress proxy and Learning mode
-Sandboxes have no network except the egress proxy (`proxy/`, Go, no dependencies), which they reach at a fixed ClusterIP (they have no DNS). Default is deny.
-- `POST /sandboxes` takes an optional policy: `{"allow": ["pypi.org", "*.github.com", "host:8443"], "mode": "enforce"}`. A bare host allows ports 80 and 443 only.
-- Private, loopback, link-local (cloud metadata) and reserved addresses are refused **even if allowlisted**. The proxy resolves DNS itself and dials the address it checked.
-- Every attempt, allowed or blocked, becomes a `network` event in the sandbox's audit log. A blocked attempt makes the receipt FLAGGED.
-- **Learning mode** (`"mode": "learn"`) lets public traffic through, records it, and `GET /sandboxes/{id}/policy` (or `go run ./api/cmd/policy logs/*.jsonl` across runs) proposes an allowlist for a person to approve.
-- HTTPS is tunnelled end to end (CONNECT): the proxy sees host, port and byte counts, not content. The exception is a host with a secret grant (below).
+### Receipts and verdicts
 
-## Secrets and Revoke
-- **Secrets:** `POST /sandboxes` with `"secrets": [{"name": "GH_TOKEN", "host": "api.github.com"}]` returns a placeholder (`cubicle-secret-GH_TOKEN`). The agent puts the placeholder where the secret goes (a header or query string). For that host only, the proxy terminates TLS with the Cubicle egress CA, swaps in the real value, and scrubs the real value out of the response, so an echoing server can't hand it back. The real value never enters the sandbox. Plain HTTP never gets a secret. Locally, values come from a Kubernetes Secret (`egress-secrets`), standing in for AWS Secrets Manager.
-- **Revoke:** `POST /sandboxes/{id}/revoke` cuts the sandbox's network and credentials at the proxy (live connections closed), then force-deletes the pod. The times are returned and recorded; the receipt shows a REVOKED line.
-- The receipt lists each granted secret and how often it was used, the TLS key exchange on intercepted connections (hybrid post-quantum `X25519MLKEM768` by default), and **flags edits to agent or CI configuration** (`.claude/`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.github/workflows/` and similar).
-- **MCP:** the operator sets the policy in the MCP server's environment (`CUBICLE_EGRESS_ALLOW`, `CUBICLE_EGRESS_MODE`, `CUBICLE_SECRETS="GH_TOKEN@api.github.com"`). The agent can't change it.
+| Verdict | Meaning |
+|---|---|
+| ✅ **Verified** | A check ran after the last edit and passed. |
+| ⚠️ **Unverified** | No check ran, or the checks are *stale green*: files changed after the last check. |
+| 🚩 **Flagged** | A check failed on the final code, egress was blocked, or the agent's claim contradicts the record. |
 
-## Evidence, crypto pack and support tools
-- **Evidence report v0** (`api/cmd/evidence`, `make demo`): architecture and data flow, isolation controls from the live escape run, a receipt roll-up (stale-green rate, false claims caught, acceptance pass rate, blocked egress, secret injections, revokes), the deployed configuration, and a **draft** SOC 2 / ISO 27001 / HIPAA control mapping (not reviewed by an auditor).
-- **Crypto posture:** [docs/security/crypto.md](docs/security/crypto.md) lists every cryptographic use with its file, and [cbom.cdx.json](docs/security/cbom.cdx.json) is the CycloneDX CBOM. A unit test keeps the CBOM in step with the receipt algorithm.
-- **Baseline vs candidate:** `go run ./api/cmd/compare [-pub key.pem] base cand` compares two runs of the same manifest (logs or signed receipts) and exits 1 on any regression.
-- **Redacted diagnostic export:** `go run ./api/cmd/export log.jsonl` prints allowlisted metadata only (no commands, paths, hosts or output; identifiers are keyed hashes the customer can match back), so it can be read before it's sent.
-- **AWS install:** [infra/aws](infra/aws/README.md) is the Terraform module for the customer's account. Passes `terraform validate`; not yet applied.
+- **Tamper-evident log.** One hash-chained JSONL log per sandbox records commands, file changes, network events, secret use and revokes. It can be verified offline, and receipts still work after the sandbox is gone.
+- **Backdating doesn't hide edits.** File changes are timed by mtime, but never earlier than the previous snapshot, so `touch -d` can't move an edit before the last test run.
+- **Signed receipts.** A DSSE envelope with two signatures, **ECDSA P-384** and **ML-DSA-65** (post-quantum). Verification requires both.
+- **Acceptance manifests.** *You* define what "done" means, not the agent. Cubicle runs your checks on the final tree, records the tree digest before and after, and flags any check that fails or modifies the code.
+- **Replay.** An HTML timeline of the session: commands, checks, files, network, secrets, revoke and acceptance.
+- **Agent-config tripwire.** Edits to `.claude/`, `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.github/workflows/` and similar files are flagged on the receipt.
 
-## In-cluster install (Helm)
-`charts/cubicle` is the Helm chart: sandbox policies, the egress proxy, the control API (a pod with a service account limited to sandbox claims and exec in `cubicle-sandboxes`, audit logs on a volume, receipt key from a Secret), and the sandbox template with its warm pool. `values-local.yaml` adds the gVisor RuntimeClass, the echo test fixture and the admin NodePort; `infra/local/deploy.sh` builds the images, creates the namespaces and secrets (listed at the top of `values.yaml`) and runs `helm upgrade --install`. EKS values come with the AWS work. The test suites also start a host-run API, which talks to the same cluster.
+### Network egress control
 
-## AWS, and the local stand-in
-The API and proxy speak to AWS through `aws/`, a small dependency-free client (SigV4, checked against AWS's published test vectors) for S3, Secrets Manager, KMS and STS (IRSA web identity). Each integration is optional (chart value `aws.enabled`):
-- **S3:** each batch of audit events is also written to the Object Lock bucket as an immutable object (`audit/<sandbox>/<first>-<last>.jsonl`), and each signed receipt goes to `receipts/<sandbox>/`. The log can be rebuilt and its chain checked from S3 alone.
-- **KMS:** the ECDSA half of each receipt signature comes from an `ECC_NIST_P384` KMS key (`CUBICLE_RECEIPT_KMS_KEY`), so the private key never leaves KMS. The ML-DSA-65 key stays in a Secret until KMS ML-DSA keys are wired in.
-- **Secrets Manager:** the proxy reads injected secrets from `cubicle/egress/<NAME>`, cached for `secretsTTL`, so rotation needs no restart.
+- **Deny by default.** Sandboxes have no DNS and reach only the proxy, at a fixed ClusterIP.
+- **Allowlists** per sandbox, such as `pypi.org`, `*.github.com` or `host:8443`. A bare host allows ports 80 and 443 only.
+- **SSRF-safe.** Private, loopback, link-local (cloud metadata) and reserved addresses are refused *even if allowlisted*. The proxy resolves DNS itself and dials the exact address it checked.
+- **Private by design.** HTTPS is tunnelled end to end, so the proxy sees host, port and byte counts, not content. The only exception is a host with a secret grant.
+- **Learning mode.** Let public traffic through, record it, and get a proposed allowlist for a person to approve.
 
-To avoid AWS cost while building, the local cluster runs **moto** (Apache-2.0, an in-memory AWS API) as a stand-in, and `deploy.sh` creates what `infra/aws` would: an Object Lock bucket, a KMS P-384 key and the test secret. The in-cluster install uses these code paths by default. `make tf-local` applies the real Terraform module to the stand-in, checks the outputs and destroys it. moto is a mock, not AWS: it shows the code and module are wired correctly, not that AWS will behave the same (moto signs KMS `DIGEST` messages wrongly, for example; the API detects this and uses `RAW`, and only on a non-AWS endpoint).
+### Secrets and revoke
 
-## SDKs
-Python and TypeScript, no dependencies: see [sdk/README.md](sdk/README.md).
+- **Placeholder injection.** Grant `GH_TOKEN` for `api.github.com` and the agent receives `cubicle-secret-GH_TOKEN`. For that host only, the proxy terminates TLS, swaps in the real value, and scrubs it from the response, so an echoing server can't hand it back. Plain HTTP never gets a secret.
+- **Post-quantum TLS.** Intercepted connections use hybrid `X25519MLKEM768` key exchange by default, and the receipt records it.
+- **One-call revoke.** `POST /sandboxes/{id}/revoke` cuts network and credentials at the proxy, closes live connections, then force-deletes the pod. Timings are returned and recorded.
 
-## MCP server
-`mcp/` is a stdio MCP server with tools `create_sandbox`, `run_command`, `write_file`, `read_file`, `get_receipt` and `destroy_sandbox`. `get_receipt` lets the agent check its own work before it reports done. It calls the control API (`CUBICLE_URL`, `CUBICLE_API_KEY`). To use it with Claude Code, see [docs/demo.md](docs/demo.md).
+### Evidence and compliance tooling
 
-## Control API v0
-`CUBICLE_API_KEY=... go run ./api` serves on `127.0.0.1:8787`. Every request needs the `X-API-Key` header.
+- **Evidence report:** architecture, isolation controls from a live escape run, a receipt roll-up (stale-green rate, false claims caught, blocked egress and more), the deployed configuration, and a **draft** SOC 2 / ISO 27001 / HIPAA control mapping. The mapping has not been reviewed by an auditor.
+- **Crypto inventory:** every cryptographic use is listed in [docs/security/crypto.md](docs/security/crypto.md), with a CycloneDX [CBOM](docs/security/cbom.cdx.json) kept in sync by a unit test.
+- **Run comparison:** compare a baseline and a candidate run of the same manifest, and exit non-zero on any regression.
+- **Redacted export:** share diagnostics with allowlisted metadata only. Identifiers are keyed hashes the customer can match back.
+
+## Quickstart
+
+**Prerequisites:** Docker, [kind](https://kind.sigs.k8s.io/), kubectl, make, Go 1.26+ and `jq` (for the example below).
+
+```bash
+git clone https://github.com/cubicle-agent-computer/cubicle.git
+cd cubicle
+make up    # local kind cluster + gVisor + agent-sandbox controller (pinned releases)
+make api   # control API on 127.0.0.1:8787, API key "demo-key"
+```
+
+Create a sandbox, run a command, and read the receipt:
+
+```bash
+H='X-API-Key: demo-key'
+ID=$(curl -s -H "$H" -X POST localhost:8787/sandboxes \
+  -d '{"allow": ["pypi.org", "files.pythonhosted.org"]}' | jq -r .id)
+
+curl -s -H "$H" -X POST localhost:8787/sandboxes/$ID/exec -d '{"cmd": "pip install requests"}'
+curl -s -H "$H" "localhost:8787/sandboxes/$ID/receipt?format=text"
+curl -s -H "$H" -X DELETE localhost:8787/sandboxes/$ID
+```
+
+When you're done, `make down` deletes the cluster.
+
+### Use with Claude Code (MCP)
+
+`make api` also builds the MCP server. Add it to Claude Code from the repo root:
+
+```bash
+claude mcp add cubicle --env CUBICLE_API_KEY=demo-key \
+  --env CUBICLE_EGRESS_ALLOW=pypi.org,files.pythonhosted.org -- "$PWD/.cache/cubicle-mcp"
+```
+
+The agent gets six tools: `create_sandbox`, `run_command`, `write_file`, `read_file`, `get_receipt` and `destroy_sandbox`. `get_receipt` lets it check its own work before it reports done. The egress policy and secrets are set by the operator through the server's environment (`CUBICLE_EGRESS_ALLOW`, `CUBICLE_EGRESS_MODE`, `CUBICLE_SECRETS`), so the agent can't change them. For a full walkthrough, see [docs/demo.md](docs/demo.md).
+
+### Use from code (SDKs)
+
+Python 3.9+ and TypeScript, with no dependencies. See [sdk/README.md](sdk/README.md).
+
+```python
+from cubicle import Client
+
+with Client().create(allow=["pypi.org", "files.pythonhosted.org"]) as sbx:
+    sbx.exec("pip install requests")
+    print(sbx.receipt(claim="done").text)
+```
+
+```ts
+import { Client } from "@cubicle/sdk";
+
+const sbx = await new Client().create({ allow: ["registry.npmjs.org"] });
+console.log((await sbx.exec("npm -v")).stdout);
+await sbx.destroy();
+```
+
+### Gate pull requests on the receipt
+
+The [receipt Action](.github/actions/receipt/action.yml) verifies a signed receipt against your pinned public key, posts it as a PR comment (updated in place), and fails the check unless the verdict is `VERIFIED`. See [receipt-action.yml](.github/workflows/receipt-action.yml) for a working example.
+
+## Control API
+
+`CUBICLE_API_KEY=... go run ./api` serves on `127.0.0.1:8787`. Every request needs the `X-API-Key` header, except `/receipt-key.pem`.
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| POST | `/sandboxes` | optional `{"allow": [...], "mode": "enforce\|learn", "secrets": [{name, host}]}` | `{id, claim_ms, ready_ms, egress, secrets}`, sent only once the network deny is confirmed from inside |
-| POST | `/sandboxes/{id}/exec` | `{"cmd": "...", "timeout_s": 60}` | `{stdout, stderr, exit_code, duration_ms}` |
-| PUT | `/sandboxes/{id}/files?path=` | raw bytes | 204 |
-| GET | `/sandboxes/{id}/files?path=` | — | raw bytes |
-| DELETE | `/sandboxes/{id}` | — | 204 (the proxy policy is revoked first) |
-| POST | `/sandboxes/{id}/revoke` | — | `{network_cut_ms, killed_ms, connections_closed}` |
-| GET | `/sandboxes/{id}/receipt` | `claim=`, `format=json\|text\|markdown\|signed` | the receipt |
-| POST | `/sandboxes/{id}/accept` | acceptance manifest; `format=` as above | the receipt after Cubicle runs the manifest |
-| GET | `/sandboxes/{id}/replay` | `claim=` | Replay (HTML) |
-| GET | `/receipt-key.pem` | — (no key needed) | receipt public key |
-| GET | `/sandboxes/{id}/policy` | — | Learning mode: proposed allowlist |
+| `POST` | `/sandboxes` | optional `{"allow": [...], "mode": "enforce\|learn", "secrets": [{name, host}]}` | `{id, claim_ms, ready_ms, egress, secrets}`, sent only once the network deny is confirmed from inside |
+| `POST` | `/sandboxes/{id}/exec` | `{"cmd": "...", "timeout_s": 60}` | `{stdout, stderr, exit_code, duration_ms}` |
+| `PUT` | `/sandboxes/{id}/files?path=` | raw bytes | `204` |
+| `GET` | `/sandboxes/{id}/files?path=` | — | raw bytes |
+| `DELETE` | `/sandboxes/{id}` | — | `204` (the proxy policy is revoked first) |
+| `POST` | `/sandboxes/{id}/revoke` | — | `{network_cut_ms, killed_ms, connections_closed}` |
+| `GET` | `/sandboxes/{id}/receipt` | `claim=`, `format=json\|text\|markdown\|signed` | the receipt |
+| `POST` | `/sandboxes/{id}/accept` | acceptance manifest; `format=` as above | the receipt after Cubicle runs the manifest |
+| `GET` | `/sandboxes/{id}/replay` | `claim=` | Replay (HTML) |
+| `GET` | `/sandboxes/{id}/policy` | — | Learning mode: proposed allowlist |
+| `GET` | `/receipt-key.pem` | — | receipt public-key bundle |
 
-```text
-make down    # delete the cluster
+<details>
+<summary><b>Acceptance manifest</b></summary>
+
+```json
+{"version": 1, "workdir": "/repo", "checks": [{"name": "tests", "run": "pytest -q"}]}
 ```
 
-Layout: `charts/cubicle` (Helm chart) · `infra/local` (kind cluster) · `infra/aws` (Terraform) · `api/` (Go control API) · `proxy/` (egress proxy) · `mcp/` (MCP server) · `scripts/` · `docs/decisions/` (technical decision records).
+The manifest decides the verdict: **Flagged** if a check fails or changes the tree, **Unverified** if files change afterwards. From CI:
 
-## Releases
-Every code change goes through the same steps: a branch, a PR to `main`, `make check` passing, a `CHANGELOG.md` entry that names the check, then a tagged GitHub release. Nothing reaches `main` outside a release.
+```bash
+go run ./api/cmd/accept -sandbox ID -manifest .cubicle.json -pub pinned.pem
+```
 
-See [docs/decisions/001-runtime.md](docs/decisions/001-runtime.md) for versions, timings and rough edges.
+The manifest is JSON, which is also valid YAML.
+</details>
+
+<details>
+<summary><b>Command-line tools</b></summary>
+
+Run from `api/`:
+
+| Command | What it does |
+|---|---|
+| `go run ./cmd/receipt [-claim TEXT] log.jsonl` | Receipt from a log. Exits `0` Verified, `1` otherwise, `3` if the log was tampered with. |
+| `go run ./cmd/receipt verify -pub bundle.pem receipt.json` | Verify a signed receipt offline (both signatures required). |
+| `go run ./cmd/receipt sign -key k.pem -pq-key pq.pem log.jsonl` | Sign a log. `receipt pubkey` prints the public bundle. |
+| `go run ./cmd/accept ...` | Run an acceptance manifest from CI and verify the signature. |
+| `go run ./cmd/policy logs/*.jsonl` | Propose an egress allowlist across Learning-mode runs. |
+| `go run ./cmd/compare [-pub key.pem] base cand` | Compare two runs of the same manifest. Exits `1` on any regression. |
+| `go run ./cmd/export log.jsonl` | Redacted diagnostic export: no commands, paths, hosts or output. |
+| `go run ./cmd/evidence -escape ... -template ... -policy ... -egress ... logs/*.jsonl` | Evidence report as HTML (`make demo` builds one from a real run). |
+| `go run ./cmd/replay [-claim TEXT] log.jsonl > replay.html` | Replay page from a log. |
+
+</details>
+
+<details>
+<summary><b>Configuration</b></summary>
+
+| Variable | Used by | Purpose |
+|---|---|---|
+| `CUBICLE_API_KEY` | API, MCP, SDKs | API key (`X-API-Key`) |
+| `CUBICLE_URL` | MCP, SDKs | Control API URL |
+| `CUBICLE_AUDIT_DIR` | API | Audit log directory (default `.cache/audit`) |
+| `CUBICLE_RECEIPT_KEY`, `CUBICLE_RECEIPT_PQ_KEY` | API | Receipt signing keys (created if missing) |
+| `CUBICLE_RECEIPT_KMS_KEY` | API | Sign the ECDSA half with an AWS KMS key instead |
+| `CUBICLE_PUBLIC_URL` | API | Base URL that receipts use to link to Replay |
+| `CUBICLE_EGRESS_ALLOW`, `CUBICLE_EGRESS_MODE`, `CUBICLE_SECRETS` | MCP | Operator-set egress policy and secret grants |
+
+</details>
+
+## Deployment
+
+### Kubernetes (Helm)
+
+[`charts/cubicle`](charts/cubicle) installs sandbox policies, the egress proxy, the control API and the sandbox template with its warm pool. The API's service account is limited to sandbox claims and exec in `cubicle-sandboxes`, and audit logs live on a persistent volume.
+
+```bash
+make deploy   # build images, create namespaces and secrets, helm upgrade --install
+```
+
+`values-local.yaml` adds the gVisor RuntimeClass and local test fixtures. The required secrets are listed at the top of `values.yaml`.
+
+### AWS
+
+The API and proxy talk to AWS through [`aws/`](aws), a small dependency-free client (SigV4, checked against AWS's published test vectors). Each integration is optional (`aws.enabled`):
+
+- **S3 with Object Lock.** Audit batches and signed receipts are written as immutable objects, and the chain can be rebuilt and verified from S3 alone.
+- **KMS.** The ECDSA half of each receipt signature comes from an `ECC_NIST_P384` key, so the private key never leaves KMS.
+- **Secrets Manager.** Injected secrets are read from `cubicle/egress/<NAME>` and cached with a TTL, so rotation needs no restart.
+
+[`infra/aws`](infra/aws/README.md) is the Terraform module for your account. For cost-free development, the local cluster runs [moto](https://github.com/getmoto/moto) as an AWS stand-in, and `make tf-local` applies the real module against it. moto is a mock, so this shows the wiring is correct, not that AWS will behave identically.
+
+## Project status
+
+Cubicle is early. Here's where things stand:
+
+| Area | Status |
+|---|---|
+| Local sandboxes, egress proxy, secrets, receipts, MCP server | Working, covered by `make check` |
+| Helm chart (in-cluster install) | Working on kind |
+| AWS integrations and Terraform | Tested against moto; not yet applied to real AWS |
+| EKS values | Not yet available |
+| SDKs | Working; not yet published to PyPI or npm |
+| Compliance control mapping | Draft, not auditor-reviewed |
+
+Design decisions, versions, timings and known rough edges are in [`docs/decisions/`](docs/decisions/001-runtime.md).
+
+## Development
+
+```bash
+make check   # the full suite; required before every release
+```
+
+<details>
+<summary><b>All make targets</b></summary>
+
+| Target | What it does |
+|---|---|
+| `make up` / `make down` | Create or delete the local kind cluster (gVisor RuntimeClass `sandbox-local` + agent-sandbox controller) |
+| `make api` | Run the control API on the host, wired to the cluster |
+| `make deploy` | Rebuild the proxy and API images and `helm upgrade` the chart |
+| `make smoke` | Create a hardened sandbox, prove it's isolated, exec, write and read a file, delete |
+| `make escape` | Escape suite: 19 checks (host, cluster, public internet, egress proxy), each with a control that must succeed |
+| `make api-e2e` | Control API end to end: auth, warm create under 2 s, isolation at hand-out, exec, files, destroy |
+| `make mcp-e2e` | MCP server over stdio: protocol, every tool, an agent-style write-and-test task |
+| `make receipt-e2e` | Recorder and receipts: stale green, false claims, completeness, hash chain |
+| `make egress-e2e` | Allowlist, CONNECT, private-address refusal, Learning mode, receipt network section |
+| `make secrets-e2e` | Secret injection and scrubbing, and Revoke |
+| `make accept-e2e` | Acceptance manifests, signed receipts, backdated-edit detection, Replay, compare, export |
+| `make incluster-e2e` | In-cluster install: RBAC, API in a pod, audit volume survives a restart |
+| `make sdk-e2e` | Python and TypeScript SDKs against the live API |
+| `make aws-e2e` | S3 Object Lock shipping, KMS signing, Secrets Manager injection and rotation (against moto) |
+| `make tf-check` / `make tf-local` | Terraform fmt and validate / apply, check and destroy against moto |
+| `make chart-check` | `helm lint` with default and local values |
+| `make demo` / `make video` | Demo artifacts (Replay, receipt, evidence report) / a recorded demo run |
+| `make clean` | Remove test logs and artifacts |
+
+</details>
+
+### Repository layout
+
+| Path | Contents |
+|---|---|
+| [`api/`](api) | Control API, receipts, Replay, CLI tools (Go) |
+| [`proxy/`](proxy) | Egress proxy (Go, no third-party dependencies) |
+| [`mcp/`](mcp) | MCP server (stdio) |
+| [`aws/`](aws) | Minimal AWS client: S3, KMS, Secrets Manager, STS |
+| [`sdk/`](sdk) | Python and TypeScript SDKs |
+| [`charts/cubicle`](charts/cubicle) | Helm chart |
+| [`infra/`](infra) | Local kind cluster and AWS Terraform module |
+| [`scripts/`](scripts) | End-to-end test suites and tooling |
+| [`docs/`](docs) | Decision records, security and crypto docs, demo guide |
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow: every change ships through a PR, a passing `make check`, and a `CHANGELOG.md` entry that names the check that proves it. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Security
+
+Found a sandbox escape, an egress bypass, a secret leak or a forged receipt? Please **don't open a public issue**. Report it privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
-Apache License 2.0. See [LICENSE](LICENSE).
+
+Cubicle is licensed under the [Apache License 2.0](LICENSE).

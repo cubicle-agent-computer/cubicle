@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.12 (10 Dec 2026)
+- **README rewritten for open source.** It removes the stale "private until released" note and adds badges, a why-Cubicle section, an architecture diagram, a curl and Claude Code quickstart, SDK examples, the verdict table, collapsible CLI, configuration and make-target references, deployment notes, an honest project-status table, and Contributing, Security and License sections. Docs only, no code change.
+- **Check:** every relative link in the README resolves to a file in the repo; the CLI usage lines match each command's own usage comment; the API table matches the routes in `api/main.go`.
+
 ## v0.18.11 (10 Dec 2026)
 - **Code of conduct and issue templates.** Added `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1; conduct reports go through the repository's private reporting form until there's a dedicated address) and issue forms for bugs and feature requests. Blank issues are off, and the issue chooser links security reports to private reporting. Docs only, no code change.
 - **Check:** the issue forms parse as YAML, and GitHub's community profile lists the code of conduct and issue templates.
