@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.11 (10 Dec 2026)
+- **Code of conduct and issue templates.** Added `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1; conduct reports go through the repository's private reporting form until there's a dedicated address) and issue forms for bugs and feature requests. Blank issues are off, and the issue chooser links security reports to private reporting. Docs only, no code change.
+- **Check:** the issue forms parse as YAML, and GitHub's community profile lists the code of conduct and issue templates.
+
 ## v0.18.10 (10 Dec 2026)
 - **Open-source housekeeping.** Added `SECURITY.md` (report vulnerabilities privately through GitHub) and `CONTRIBUTING.md` (the release steps, and Apache-2.0 for contributions). Docs only, no code change.
 - **Check:** a full-history scan for keys, tokens, private keys, cloud account IDs and personal data found nothing to remove; GitHub's community profile lists both files.

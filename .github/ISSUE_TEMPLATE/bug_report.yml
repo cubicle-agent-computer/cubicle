@@ -1,0 +1,41 @@
+name: Bug report
+description: Something in Cubicle doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Found a sandbox escape, egress bypass, secret leak or forged receipt? Don't file it here; follow [SECURITY.md](https://github.com/cubicle-agent-computer/cubicle/blob/main/SECURITY.md)."
+  - type: input
+    id: version
+    attributes:
+      label: Cubicle version
+      description: Release tag or commit, e.g. v0.18.10
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Control API, Egress proxy, Receipts / Replay, MCP server, SDK (Python), SDK (TypeScript), Helm chart, AWS / Terraform, Local dev (make up / make check), Other]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands or API calls, as exact as you can.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual
+      description: What you expected, and what happened instead. Paste logs or the receipt if you have one.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, kind or EKS, Kubernetes version
