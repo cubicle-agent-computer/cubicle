@@ -107,3 +107,6 @@ Layout: `charts/cubicle` (Helm chart) · `infra/local` (kind cluster) · `infra/
 Every code change goes through the same steps: a branch, a PR to `main`, `make check` passing, a `CHANGELOG.md` entry that names the check, then a tagged GitHub release. Nothing reaches `main` outside a release.
 
 See [docs/decisions/001-runtime.md](docs/decisions/001-runtime.md) for versions, timings and rough edges.
+
+## License
+Apache License 2.0. See [LICENSE](LICENSE).

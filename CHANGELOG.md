@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.8 (10 Dec 2026)
+- **Open source under Apache-2.0.** Added `LICENSE` (the unmodified Apache License 2.0 text) and a License section in the README. The repository moved to [cubicle-agent-computer/cubicle](https://github.com/cubicle-agent-computer/cubicle); the old URL redirects.
+- **Check:** `LICENSE` matches apache.org/licenses/LICENSE-2.0.txt byte for byte, and GitHub detects the license as Apache-2.0.
+
 ## v0.18.7 (7 Dec 2026)
 - **Fixed: the claim check accused the agent unfairly.** It flagged a "tests pass" claim whenever the overall verdict wasn't VERIFIED, even when the only issue was unrelated (a blocked egress request) and the tests really did pass on the final code. It now judges the claim against the test evidence only, and says what contradicts it (for example "but the record shows: stale green..."). Found in the live Claude Code recording: the agent asked which part of its summary the receipt disputed.
 - **Check:** new receipt unit test. A true "tests pass" claim alongside a blocked request gets only the egress flag, and a false claim names the reason. `make check` passes.
