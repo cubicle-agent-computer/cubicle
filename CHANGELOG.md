@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.18.10 (10 Dec 2026)
+- **Open-source housekeeping.** Added `SECURITY.md` (report vulnerabilities privately through GitHub) and `CONTRIBUTING.md` (the release steps, and Apache-2.0 for contributions). Docs only, no code change.
+- **Check:** a full-history scan for keys, tokens, private keys, cloud account IDs and personal data found nothing to remove; GitHub's community profile lists both files.
+
 ## v0.18.9 (10 Dec 2026)
 - **Go modules renamed to `github.com/cubicle-agent-computer/cubicle/...`** (`api`, `aws`, `mcp`, `proxy`), matching the repository's new home, so `go get` on the new path works. No behaviour change.
 - **Check:** no `DattDixit` references remain in tracked files; `gofmt -l` is clean; `go build`, `go vet` and `go test` pass in all four modules.
