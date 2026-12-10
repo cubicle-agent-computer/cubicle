@@ -3,8 +3,9 @@
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
 ## v0.18.13 (10 Dec 2026)
+- **Fixed: the receipt Action failed every pull request from a fork.** Fork PRs get a read-only token, so posting the receipt comment returned 403 and failed the check, even for a VERIFIED receipt. A failed comment is now a warning; the verdict is still in the job summary, and the Gate step alone decides pass or fail. Found by opening this PR from a fork.
 - **Pull request template.** New PRs open with the release checklist from CONTRIBUTING.md: what changed, the check that proves it, `make check`, a CHANGELOG entry, and no secrets in the diff. Docs only, no code change.
-- **Check:** after merge, GitHub's community profile lists a pull request template. This PR was opened from a fork, which also tests that CI works for outside contributions.
+- **Check:** the `receipt` check, which failed on this fork PR before the fix, passes after it; a local run of the comment step with `gh` returning 403 exits 0 with a warning; after merge, GitHub's community profile lists a pull request template.
 
 ## v0.18.12 (10 Dec 2026)
 - **README rewritten for open source.** It removes the stale "private until released" note and adds badges, a why-Cubicle section, an architecture diagram, a curl and Claude Code quickstart, SDK examples, the verdict table, collapsible CLI, configuration and make-target references, deployment notes, an honest project-status table, and Contributing, Security and License sections. Docs only, no code change.

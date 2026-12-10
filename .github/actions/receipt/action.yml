@@ -63,11 +63,15 @@ runs:
       run: |
         marker='<!-- cubicle-receipt -->'
         body="$marker"$'\n'"$(cat "$RUNNER_TEMP/receipt.md")"
-        id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -1)
-        if [ -n "$id" ]; then
-          gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" >/dev/null
-        else
-          gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null
+        # A pull request from a fork gets a read-only token, so commenting can fail. Warn, don't fail:
+        # the verdict is already in the job summary, and the Gate step decides pass or fail.
+        if ! { id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -1) &&
+               if [ -n "$id" ]; then
+                 gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" >/dev/null
+               else
+                 gh api -X POST "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null
+               fi; }; then
+          echo "::warning::Couldn't post the receipt as a PR comment (pull requests from forks get a read-only token). The verdict is in the job summary."
         fi
     - name: Gate
       if: inputs.fail-unless-verified == 'true' && steps.verify.outputs.verdict != 'VERIFIED'
