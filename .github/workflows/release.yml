@@ -1,9 +1,14 @@
 # On each published release: attach the local-mode tarballs (install.sh downloads them) and
-# push the egress proxy image that `cubicle local` pulls, for amd64 and arm64.
+# push the egress proxy image that `cubicle local` pulls, for amd64 and arm64. Run it by hand
+# (workflow_dispatch, with the tag) to build an existing release again. Uses only GitHub-owned
+# actions, as the repository's Actions policy requires: Docker is driven from the shell.
 name: release
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag: {description: "existing release tag to build, e.g. v0.20.0", required: true}
 permissions:
   contents: write   # upload release assets
   packages: write   # push to ghcr.io
@@ -12,10 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      TAG: ${{ github.event.release.tag_name }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
       IMAGE: ghcr.io/${{ github.repository_owner }}/cubicle-egress
     steps:
       - uses: actions/checkout@v4
+        with: {ref: "${{ github.event.release.tag_name || inputs.tag }}"}
       - uses: actions/setup-go@v5
         with: {go-version-file: api/go.mod, cache: false}
       - name: Build tarballs
@@ -33,11 +39,12 @@ jobs:
           # proxy/Dockerfile, with the binary picked per platform
           sed 's|^COPY egress /egress|ARG TARGETARCH\nCOPY egress-${TARGETARCH} /egress|' proxy/Dockerfile > egress-image/Dockerfile
           grep -q 'egress-${TARGETARCH}' egress-image/Dockerfile
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}"}
       - name: Push the egress proxy image
+        env: {GH_TOKEN: "${{ github.token }}"}
         run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          # scratch image with per-arch binaries: no RUN steps, so no emulation is needed
+          docker buildx create --use --driver docker-container
           docker buildx build --platform linux/amd64,linux/arm64 --push \
             --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
             -t "$IMAGE:$TAG" egress-image
