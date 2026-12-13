@@ -89,6 +89,20 @@ flowchart LR
 
 ## Quickstart
 
+### Fastest: Docker only (no Kubernetes)
+
+**Prerequisites:** Docker and Go 1.26+.
+
+```bash
+git clone https://github.com/cubicle-agent-computer/cubicle.git
+cd cubicle
+make local   # control API on 127.0.0.1:8787, API key "demo-key", one container per sandbox
+```
+
+Each sandbox is a local container with no network, running as a non-root user with every capability dropped. If Docker has [gVisor](https://gvisor.dev/docs/user_guide/install/) (`runsc`) registered, Cubicle uses it; otherwise it falls back to `runc` and logs a warning, because `runc` shares the host kernel. Local mode has no egress proxy yet, so allowlists and secret grants need the Kubernetes setup below. Receipts, verdicts, Replay, acceptance checks and the MCP server all work the same. To use it from Claude Code, run the `claude mcp add` command below without the `CUBICLE_EGRESS_ALLOW` line.
+
+### Full setup: Kubernetes
+
 **Prerequisites:** Docker, [kind](https://kind.sigs.k8s.io/), kubectl, make, Go 1.26+ and `jq` (for the example below).
 
 ```bash
@@ -114,7 +128,7 @@ When you're done, `make down` deletes the cluster.
 
 ### Use with Claude Code (MCP)
 
-`make api` also builds the MCP server. Add it to Claude Code from the repo root:
+`make api` and `make local` also build the MCP server. Add it to Claude Code from the repo root:
 
 ```bash
 claude mcp add cubicle --env CUBICLE_API_KEY=demo-key \
@@ -265,6 +279,7 @@ make check   # the full suite; required before every release
 |---|---|
 | `make up` / `make down` | Create or delete the local kind cluster (gVisor RuntimeClass `sandbox-local` + agent-sandbox controller) |
 | `make api` | Run the control API on the host, wired to the cluster |
+| `make local` | Run the control API on Docker alone, no cluster (see [Quickstart](#fastest-docker-only-no-kubernetes)) |
 | `make deploy` | Rebuild the proxy and API images and `helm upgrade` the chart |
 | `make smoke` | Create a hardened sandbox, prove it's isolated, exec, write and read a file, delete |
 | `make escape` | Escape suite: 19 checks (host, cluster, public internet, egress proxy), each with a control that must succeed |
