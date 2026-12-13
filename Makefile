@@ -2,7 +2,7 @@
 export DOCKER_HOST ?= unix:///var/run/docker.sock
 export KUBECONFIG := $(CURDIR)/.cache/kubeconfig
 
-.PHONY: up down api local local-e2e clean video deploy chart-check aws-e2e tf-local incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e tf-check unit demo check
+.PHONY: up down api local local-e2e video-local clean video deploy chart-check aws-e2e tf-local incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e tf-check unit demo check
 up:
 	infra/local/up.sh
 api:
@@ -14,6 +14,8 @@ local-e2e: # local mode end to end (Docker only)
 video:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/video/record.sh
+video-local: # the demo video on local mode (Docker only)
+	LOCAL=1 scripts/video/record.sh
 clean: # test logs and artifacts; keeps the cluster, keys, CAs, audit logs, demo output and binaries
 	rm -rf .cache/*-e2e .cache/*-e2e.log .cache/*-e2e-api.log .cache/tf-local-*.log .cache/tf-local-*.tfstate* \
 	  .cache/incluster-signed.json .cache/incluster-bundle.pem .cache/incluster-pq.pem .cache/egress-build .cache/api-build .cache/video .cache/local-egress-build

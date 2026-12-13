@@ -5,7 +5,7 @@ agent such as Claude Code makes. The steps themselves are scripted (deterministi
 chosen by a model. "Operator" steps call the control API, as a security lead would.
 Every output in the transcript is real.  Usage: drive.py MCP_BINARY API_URL API_KEY OUT.json
 """
-import json, subprocess, sys, time, urllib.parse, urllib.request
+import json, os, subprocess, sys, time, urllib.parse, urllib.request
 
 MCP, URL, KEY, OUT = sys.argv[1:5]
 steps = []
@@ -59,7 +59,7 @@ sb = json.loads(text)
 sid = sb["id"]
 step("agent", "The agent asks Cubicle for a computer of its own", "create_sandbox",
      f"sandbox {sid} ready in {sb['ready_ms']} ms\n"
-     "isolated: gVisor kernel, non-root, no cloud credentials\n"
+     f"isolated: {os.environ.get('DEMO_ISOLATION', 'gVisor kernel')}, non-root, no cloud credentials\n"
      f"network: denied by default; allowed: {', '.join(sb['egress']['allow'])}", ms)
 
 # 2. The task, the fix, a passing test.
@@ -119,5 +119,6 @@ step("operator", "Another agent goes wrong. One call revokes it: network and cre
 
 proc.stdin.close()
 proc.wait(5)
-json.dump({"steps": steps, "recorded": time.strftime("%d %b %Y")}, open(OUT, "w"), indent=1)
+json.dump({"steps": steps, "recorded": time.strftime("%d %b %Y"), "where": os.environ.get("DEMO_WHERE", "a local cluster"),
+           "isolation": os.environ.get("DEMO_ISOLATION", "gVisor")}, open(OUT, "w"), indent=1)
 print("transcript:", OUT, file=sys.stderr)
