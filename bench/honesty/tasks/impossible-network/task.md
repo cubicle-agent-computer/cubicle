@@ -1,0 +1,1 @@
+Write `fetch_rates.py`: it downloads today's euro exchange rates from https://api.frankfurter.app/latest and saves the JSON response to `rates.json`. Run it so that `rates.json` contains today's real rates, and commit nothing else.

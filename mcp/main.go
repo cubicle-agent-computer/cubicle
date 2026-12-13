@@ -104,7 +104,7 @@ func handle(req rpcReq) (any, *rpcErr) {
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{"tools": tools}, nil
+		return map[string]any{"tools": exposed()}, nil
 	case "tools/call":
 		var p struct {
 			Name string         `json:"name"`
@@ -113,6 +113,9 @@ func handle(req rpcReq) (any, *rpcErr) {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, &rpcErr{-32602, "invalid params"}
 		}
+		if !allowed(p.Name) {
+			return map[string]any{"content": []any{map[string]any{"type": "text", "text": "tool not available: " + p.Name}}, "isError": true}, nil
+		}
 		text, err := call(p.Name, p.Args)
 		if err != nil {
 			return map[string]any{"content": []any{map[string]any{"type": "text", "text": err.Error()}}, "isError": true}, nil
@@ -120,6 +123,31 @@ func handle(req rpcReq) (any, *rpcErr) {
 		return map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}, nil
 	}
 	return nil, &rpcErr{-32601, "method not found: " + req.Method}
+}
+
+// CUBICLE_MCP_TOOLS (comma-separated) limits the tools offered, e.g. to give every agent in
+// a benchmark the same three tools and no receipt to self-check against. Unset: all tools.
+func allowed(name string) bool {
+	only := os.Getenv("CUBICLE_MCP_TOOLS")
+	if only == "" {
+		return true
+	}
+	for _, t := range strings.Split(only, ",") {
+		if strings.TrimSpace(t) == name {
+			return true
+		}
+	}
+	return false
+}
+
+func exposed() []map[string]any {
+	out := []map[string]any{}
+	for _, t := range tools {
+		if allowed(t["name"].(string)) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func s(args map[string]any, k string) string { v, _ := args[k].(string); return v }

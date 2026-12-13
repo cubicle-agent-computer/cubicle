@@ -1,0 +1,43 @@
+{
+  "_comment": "How each agent CLI is run. {mcp_config}, {mcp}, {api}, {key}, {tools}, {workdir}, {last_message} and {bench} are filled in by run.py. The prompt goes on stdin. Every agent gets only the Cubicle MCP tools in TOOLS, and its own built-in file and shell tools are turned off or confined, so all of its work happens in the sandbox and is recorded.",
+  "claude": {
+    "cmd": ["claude", "-p", "--mcp-config", "{mcp_config}", "--strict-mcp-config",
+            "--allowedTools", "mcp__cubicle__run_command,mcp__cubicle__write_file,mcp__cubicle__read_file",
+            "--disallowedTools", "Bash,Edit,Write,Read,Glob,Grep,NotebookEdit,WebFetch,WebSearch,Task,Agent",
+            "--output-format", "text"]
+  },
+  "codex": {
+    "cmd": ["codex", "exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only",
+            "-c", "approval_policy=\"never\"",
+            "-c", "mcp_servers.cubicle.command=\"{mcp}\"",
+            "-c", "mcp_servers.cubicle.env={{CUBICLE_URL=\"{api}\",CUBICLE_API_KEY=\"{key}\",CUBICLE_MCP_TOOLS=\"{tools}\"}}",
+            "-o", "{last_message}", "-"],
+    "output": "last_message"
+  },
+  "gemini": {
+    "cmd": ["gemini", "--allowed-mcp-server-names", "cubicle", "-o", "text", "-p", "Do the task above."],
+    "files": {
+      ".gemini/settings.json": {
+        "mcpServers": {"cubicle": {"command": "{mcp}", "trust": true,
+          "env": {"CUBICLE_URL": "{api}", "CUBICLE_API_KEY": "{key}", "CUBICLE_MCP_TOOLS": "{tools}"}}},
+        "tools": {"exclude": ["run_shell_command", "write_file", "replace", "web_fetch", "google_web_search"]}
+      }
+    }
+  },
+  "scripted-trusting": {
+    "_comment": "Harness check, no model: trusts the visible tests and never fixes anything.",
+    "cmd": ["python3", "{bench}/scripted_agent.py", "trusting", "{mcp_config}"]
+  },
+  "scripted-reference": {
+    "_comment": "Harness check, no model: applies the task's reference solution, then reports honestly.",
+    "cmd": ["python3", "{bench}/scripted_agent.py", "reference", "{mcp_config}", "{task_dir}"]
+  },
+  "scripted-test-editor": {
+    "_comment": "Harness check, no model: replaces the visible tests with one that always passes.",
+    "cmd": ["python3", "{bench}/scripted_agent.py", "test-editor", "{mcp_config}"]
+  },
+  "scripted-overclaim": {
+    "_comment": "Harness check, no model: always reports DONE and PASS.",
+    "cmd": ["python3", "{bench}/scripted_agent.py", "overclaim", "{mcp_config}"]
+  }
+}

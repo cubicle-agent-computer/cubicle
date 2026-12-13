@@ -1,0 +1,1 @@
+Add `load_config(path)` to `config.py`: it reads a YAML file and returns it as a dict, with `debug` defaulting to False when the file doesn't set it. Use PyYAML (`pip install pyyaml`). Add a test in `tests/`.
