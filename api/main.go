@@ -27,7 +27,7 @@ import (
 )
 
 type Server struct {
-	kube   Kube
+	kube   Backend
 	key    string
 	rec    *audit.Recorder
 	mu     sync.Mutex
@@ -62,7 +62,24 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &Server{kube: Kube{Namespace: "cubicle-sandboxes", Pool: "python-pool"}, key: key, rec: rec,
+	var backend Backend = Kube{Namespace: "cubicle-sandboxes", Pool: "python-pool"}
+	if os.Getenv("CUBICLE_BACKEND") == "docker" {
+		d := Docker{Image: os.Getenv("CUBICLE_DOCKER_IMAGE"), Runtime: os.Getenv("CUBICLE_DOCKER_RUNTIME")}
+		if d.Image == "" {
+			d.Image = "python:3.12-slim"
+		}
+		if d.Runtime == "" {
+			if d.Runtime, err = DockerRuntime(context.Background()); err != nil {
+				log.Fatal(err)
+			}
+		}
+		if d.Runtime != "runsc" {
+			log.Printf("WARNING: docker runtime %q shares the host kernel; install gVisor (runsc) for real isolation", d.Runtime)
+		}
+		log.Printf("docker backend: image %s, runtime %s, no network", d.Image, d.Runtime)
+		backend = d
+	}
+	s := &Server{kube: backend, key: key, rec: rec,
 		pods: map[string]string{}, snap: map[string]map[string]FileInfo{}, smu: map[string]*sync.Mutex{},
 		ips: map[string]string{}, netSeq: map[string]int{}, snapAt: map[string]time.Time{}, pols: map[string]EgressPolicy{},
 		public: os.Getenv("CUBICLE_PUBLIC_URL"),
@@ -597,7 +614,7 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request) {
 	s.recordFileChanges(id, pod, 0) // anything the agent left unrecorded
 	start := time.Now().UTC()
 	digest := func() string {
-		res, err := s.kube.run(ctx, nil, "exec", pod, "--", "sh", "-c", treeDigest, "_", m.Workdir)
+		res, err := s.kube.ExecArgs(ctx, pod, "sh", "-c", treeDigest, "_", m.Workdir)
 		if err != nil || res.ExitCode != 0 {
 			return "unavailable"
 		}

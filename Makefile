@@ -2,11 +2,13 @@
 export DOCKER_HOST ?= unix:///var/run/docker.sock
 export KUBECONFIG := $(CURDIR)/.cache/kubeconfig
 
-.PHONY: up down api clean video deploy chart-check aws-e2e tf-local incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e tf-check unit demo check
+.PHONY: up down api local clean video deploy chart-check aws-e2e tf-local incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e tf-check unit demo check
 up:
 	infra/local/up.sh
 api:
 	scripts/run-api.sh
+local: # the API on Docker alone: no Kubernetes
+	scripts/run-local.sh
 video:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/video/record.sh

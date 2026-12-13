@@ -111,6 +111,10 @@ func (k Kube) Exec(ctx context.Context, pod, cmd string) (ExecResult, error) {
 	return r, err
 }
 
+func (k Kube) ExecArgs(ctx context.Context, pod string, args ...string) (ExecResult, error) {
+	return k.run(ctx, nil, append([]string{"exec", pod, "--"}, args...)...)
+}
+
 func (k Kube) WriteFile(ctx context.Context, pod, path string, data io.Reader) (ExecResult, error) {
 	// Create missing parent directories, as an agent expects (reported by Claude Code in the demo).
 	return k.run(ctx, data, "exec", "-i", pod, "--", "sh", "-c", `mkdir -p "$(dirname "$1")" && cat > "$1"`, "_", path)
@@ -140,13 +144,18 @@ type FileInfo struct {
 // Snapshot lists files under the agent-writable dirs. Diffing two snapshots gives file
 // events for everything a command changed, including changes made by scripts and subprocesses.
 func (k Kube) Snapshot(ctx context.Context, pod string) (map[string]FileInfo, error) {
-	r, err := k.run(ctx, nil, "exec", pod, "--", "sh", "-c",
-		`find /tmp /home /workspace -xdev -type f -printf '%p\t%s\t%T@\n' 2>/dev/null | head -n 5000; true`)
+	r, err := k.run(ctx, nil, "exec", pod, "--", "sh", "-c", snapshotCmd)
 	if err != nil {
 		return nil, err
 	}
+	return parseSnapshot(r.Stdout), nil
+}
+
+const snapshotCmd = `find /tmp /home /workspace -xdev -type f -printf '%p\t%s\t%T@\n' 2>/dev/null | head -n 5000; true`
+
+func parseSnapshot(out string) map[string]FileInfo {
 	m := map[string]FileInfo{}
-	for _, line := range strings.Split(r.Stdout, "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		var fi FileInfo
 		parts := strings.Split(line, "\t")
 		if len(parts) != 3 {
@@ -156,5 +165,5 @@ func (k Kube) Snapshot(ctx context.Context, pod string) (map[string]FileInfo, er
 		fmt.Sscan(parts[2], &fi.MTime)
 		m[parts[0]] = fi
 	}
-	return m, nil
+	return m
 }
