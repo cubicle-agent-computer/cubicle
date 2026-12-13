@@ -64,7 +64,11 @@ func main() {
 	}
 	var backend Backend = Kube{Namespace: "cubicle-sandboxes", Pool: "python-pool"}
 	if os.Getenv("CUBICLE_BACKEND") == "docker" {
-		d := Docker{Image: os.Getenv("CUBICLE_DOCKER_IMAGE"), Runtime: os.Getenv("CUBICLE_DOCKER_RUNTIME")}
+		d := Docker{Image: os.Getenv("CUBICLE_DOCKER_IMAGE"), Runtime: os.Getenv("CUBICLE_DOCKER_RUNTIME"),
+			Network: os.Getenv("CUBICLE_DOCKER_NETWORK"), Proxy: os.Getenv("CUBICLE_DOCKER_PROXY"), CADir: os.Getenv("CUBICLE_DOCKER_CA_DIR")}
+		if d.Network != "" && (d.Proxy == "" || d.CADir == "") {
+			log.Fatal("CUBICLE_DOCKER_NETWORK needs CUBICLE_DOCKER_PROXY and CUBICLE_DOCKER_CA_DIR")
+		}
 		if d.Image == "" {
 			d.Image = "python:3.12-slim"
 		}
@@ -76,7 +80,11 @@ func main() {
 		if d.Runtime != "runsc" {
 			log.Printf("WARNING: docker runtime %q shares the host kernel; install gVisor (runsc) for real isolation", d.Runtime)
 		}
-		log.Printf("docker backend: image %s, runtime %s, no network", d.Image, d.Runtime)
+		netw := "no network"
+		if d.Network != "" {
+			netw = "network " + d.Network + " via proxy " + d.Proxy
+		}
+		log.Printf("docker backend: image %s, runtime %s, %s", d.Image, d.Runtime, netw)
 		backend = d
 	}
 	s := &Server{kube: backend, key: key, rec: rec,

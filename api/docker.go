@@ -27,12 +27,17 @@ type Backend interface {
 }
 
 // Docker mirrors the Kubernetes sandbox pod with one container per sandbox: the same image,
-// user, HOME and working directory, all capabilities dropped, no privilege escalation, and
-// no network at all (local mode has no egress proxy yet). Runtime is "runsc" (gVisor) when
-// Docker has it registered; plain runc shares the host kernel and is weaker isolation.
+// user, HOME and working directory, all capabilities dropped and no privilege escalation.
+// Runtime is "runsc" (gVisor) when Docker has it registered; plain runc shares the host
+// kernel and is weaker isolation. With no Network the sandbox has no network at all. With
+// one, it joins that internal network (no route out, no DNS) whose only other member is the
+// egress proxy at Proxy, and trusts the bundle in CADir (public roots + the proxy's CA).
 type Docker struct {
 	Image   string
 	Runtime string
+	Network string // internal Docker network shared with the egress proxy ("" = --network none)
+	Proxy   string // the proxy's URL on that network, e.g. http://172.18.0.2:3128
+	CADir   string // host dir with ca-bundle.pem and cubicle-ca.pem, mounted at /etc/cubicle
 }
 
 // DockerRuntime returns "runsc" if Docker has gVisor registered, else "runc".
@@ -76,12 +81,27 @@ func (d Docker) Claim(ctx context.Context, id string) (string, error) {
 		return []string{"--tmpfs", dir + ":rw,exec,size=" + size + ",uid=1000,gid=1000,mode=0755"}
 	}
 	args := []string{"run", "-d", "--name", id, "--label", "cubicle.dev/managed=true",
-		"--runtime", d.Runtime, "--network", "none",
+		"--runtime", d.Runtime,
 		"--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--read-only", "--pids-limit", "512", "--memory", "2g",
 		"-e", "HOME=/home/agent",
 		"-e", "PATH=/home/agent/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"-w", "/workspace"}
+	if d.Network == "" {
+		args = append(args, "--network", "none")
+	} else {
+		// --dns 127.0.0.1: nothing listens there, so Docker's embedded resolver can't
+		// forward lookups out (on an internal network it otherwise would: a DNS channel).
+		args = append(args, "--network", d.Network, "--dns", "127.0.0.1",
+			"-v", d.CADir+":/etc/cubicle:ro")
+		for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} {
+			args = append(args, "-e", k+"="+d.Proxy)
+		}
+		for _, k := range []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "PIP_CERT", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO"} {
+			args = append(args, "-e", k+"=/etc/cubicle/ca-bundle.pem")
+		}
+		args = append(args, "-e", "NODE_EXTRA_CA_CERTS=/etc/cubicle/cubicle-ca.pem")
+	}
 	args = append(args, tmp("/tmp", "1g")...)
 	args = append(args, tmp("/home/agent", "2g")...)
 	args = append(args, tmp("/workspace", "4g")...)
@@ -92,20 +112,35 @@ func (d Docker) Claim(ctx context.Context, id string) (string, error) {
 	return id, nil
 }
 
-// WaitIsolated confirms from inside the guest that it can't open a connection out.
+const probeDNS = `import socket,sys
+try: socket.getaddrinfo(sys.argv[1], 443)
+except Exception: sys.exit(1)`
+
+// WaitIsolated confirms from inside the guest that it can neither connect out directly
+// (only through the proxy) nor resolve names.
 func (d Docker) WaitIsolated(ctx context.Context, pod string) error {
 	r, err := d.run(ctx, nil, "exec", pod, "python3", "-c", probeTCP, "1.1.1.1", "443", "1")
 	if err != nil {
 		return err
 	}
 	if r.ExitCode == 0 {
-		return fmt.Errorf("sandbox %s can reach the internet; refusing to hand it out", pod)
+		return fmt.Errorf("sandbox %s can reach the internet directly; refusing to hand it out", pod)
+	}
+	if r, err = d.run(ctx, nil, "exec", pod, "python3", "-c", probeDNS, "pypi.org"); err != nil {
+		return err
+	}
+	if r.ExitCode == 0 {
+		return fmt.Errorf("sandbox %s can resolve external names; refusing to hand it out", pod)
 	}
 	return nil
 }
 
+// PodIP is the sandbox's address on the proxy network: the proxy's identity for it.
 func (d Docker) PodIP(ctx context.Context, pod string) (string, error) {
-	return "", errors.New("the docker backend has no egress proxy")
+	if d.Network == "" {
+		return "", errors.New("docker backend: no proxy network configured")
+	}
+	return d.get(ctx, "inspect", "-f", `{{(index .NetworkSettings.Networks "`+d.Network+`").IPAddress}}`, pod)
 }
 
 func (d Docker) Exec(ctx context.Context, pod, cmd string) (ExecResult, error) {
