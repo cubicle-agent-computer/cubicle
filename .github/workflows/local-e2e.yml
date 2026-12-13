@@ -1,0 +1,21 @@
+# Local mode end to end on the runner's Docker: isolation, the egress allowlist, the network
+# log, a stale-green verdict and clean shutdown (scripts/local-e2e.sh). Uses runc: GitHub's
+# runners don't have gVisor.
+name: local-e2e
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  local-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: api/go.mod, cache: false}
+      - run: scripts/local-e2e.sh
+      - if: failure()
+        run: cat .cache/local-e2e.log

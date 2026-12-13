@@ -1,0 +1,17 @@
+#!/bin/sh
+# cubicle: the command installed by install.sh (release builds only).
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd)
+case "${1:-}" in
+  local) shift; exec "$HERE/cubicle-local" "$@" ;;
+  version) sed -n 's/^VERSION=\([^ ]*\).*/\1/p' "$HERE/cubicle-local" ;;
+  *) cat <<USAGE
+usage: cubicle local      run Cubicle on Docker: control API on 127.0.0.1:8787, key "demo-key"
+       cubicle version
+
+Then add it to Claude Code (with your own allowlist):
+  claude mcp add cubicle --env CUBICLE_API_KEY=demo-key \\
+    --env CUBICLE_EGRESS_ALLOW=pypi.org,files.pythonhosted.org -- $HERE/cubicle-mcp
+USAGE
+     [ $# -eq 0 ] || exit 2 ;;
+esac

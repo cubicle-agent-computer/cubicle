@@ -91,15 +91,16 @@ flowchart LR
 
 ### Fastest: Docker only (no Kubernetes)
 
-**Prerequisites:** Docker and Go 1.26+.
+**Prerequisites:** Docker, on Linux or macOS. No Go, no clone and no cluster.
 
 ```bash
-git clone https://github.com/cubicle-agent-computer/cubicle.git
-cd cubicle
-make local   # control API on 127.0.0.1:8787, API key "demo-key", one container per sandbox
+curl -fsSL https://raw.githubusercontent.com/cubicle-agent-computer/cubicle/main/install.sh | sh
+cubicle local   # control API on 127.0.0.1:8787, API key "demo-key"
 ```
 
-Each sandbox is a local container with no network, running as a non-root user with every capability dropped. If Docker has [gVisor](https://gvisor.dev/docs/user_guide/install/) (`runsc`) registered, Cubicle uses it; otherwise it falls back to `runc` and logs a warning, because `runc` shares the host kernel. Local mode has no egress proxy yet, so allowlists and secret grants need the Kubernetes setup below. Receipts, verdicts, Replay, acceptance checks and the MCP server all work the same. To use it from Claude Code, run the `claude mcp add` command below without the `CUBICLE_EGRESS_ALLOW` line.
+The installer puts `cubicle`, the control API and the MCP server in `~/.cubicle/bin` and checks each download against the release's checksums. `cubicle` with no arguments prints the `claude mcp add` command for your install. From a clone, `make local` does the same thing built from source (it needs Go 1.26+).
+
+Each sandbox is a local container running as a non-root user with every capability dropped. It sits on an internal Docker network with no route out and no DNS, so its only way out is the egress proxy, the same one the cluster runs. The proxy enforces the sandbox's allowlist, injects secret grants and logs every request into the receipt. Secrets for grants are files in `~/.cubicle/local-secrets/` (or `.cache/local-secrets/` from a clone), one per name. If Docker has [gVisor](https://gvisor.dev/docs/user_guide/install/) (`runsc`) registered, Cubicle uses it; otherwise it falls back to `runc` and logs a warning, because `runc` shares the host kernel. Receipts, verdicts, Replay, acceptance checks and the MCP server work the same as on Kubernetes.
 
 ### Full setup: Kubernetes
 
@@ -280,6 +281,7 @@ make check   # the full suite; required before every release
 | `make up` / `make down` | Create or delete the local kind cluster (gVisor RuntimeClass `sandbox-local` + agent-sandbox controller) |
 | `make api` | Run the control API on the host, wired to the cluster |
 | `make local` | Run the control API on Docker alone, no cluster (see [Quickstart](#fastest-docker-only-no-kubernetes)) |
+| `make local-e2e` | Local mode end to end: isolation, allowlist, network log, stale green, clean shutdown |
 | `make deploy` | Rebuild the proxy and API images and `helm upgrade` the chart |
 | `make smoke` | Create a hardened sandbox, prove it's isolated, exec, write and read a file, delete |
 | `make escape` | Escape suite: 19 checks (host, cluster, public internet, egress proxy), each with a control that must succeed |

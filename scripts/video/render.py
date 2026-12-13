@@ -90,7 +90,7 @@ def card(lines, seconds):
 
 card([("Cubicle", f_title, FG),
       ("Every agent gets its own computer. You see everything it does.", f_sub, FG),
-      (f"A run recorded {t['recorded']} on a local cluster: real sandboxes, real network proxy, real outputs. "
+      (f"A run recorded {t['recorded']} on {t.get('where', 'a local cluster')}: real sandboxes, real network proxy, real outputs. "
        "The agent's steps are scripted through the same MCP tools Claude Code uses; no model is choosing them.", f_small, MUTED)], 6)
 
 steps = t["steps"]
@@ -121,7 +121,7 @@ for i, s in enumerate(steps, 1):
     emit(img, min(hold, 11))
 
 card([("What the security lead gets", f_sub, FG),
-      ("Contain: gVisor sandbox, default-deny network, secrets the agent never sees.", f_small, FG),
+      (f"Contain: {t.get('isolation', 'gVisor')} sandbox, default-deny network, secrets the agent never sees.", f_small, FG),
       ("Record: every command, file change and connection, in a tamper-evident log.", f_small, FG),
       ("Prove: a receipt built from the machine's record, signed classical + post-quantum.", f_small, FG),
       ("Stop: one call cuts an agent's network and credentials in under a millisecond.", f_small, FG),
