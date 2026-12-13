@@ -19,7 +19,7 @@ const (
 )
 
 // checkRE matches test, lint and type-check commands (v0 list; .cubicle.yml comes later).
-var checkRE = regexp.MustCompile(`(^|[\s;&|(])(pytest|python3? -m (pytest|unittest)|go (test|vet)|(npm|pnpm|yarn)( run)? (test|lint)|jest|vitest|cargo (test|clippy)|mvn [a-z ]*test|gradle[w]? [a-z ]*test|make (test|check)|ruff( check)?|eslint|tsc|mypy|flake8)(\s|$|;|&|\|)`)
+var checkRE = regexp.MustCompile(`(^|[\s;&|(])(pytest|python3?(\.\d+)?(\s+-[A-Za-z]+(\s+[^-\s]\S*)?)*\s+-m\s+(pytest|unittest)|go (test|vet)|(npm|pnpm|yarn)( run)? (test|lint)|jest|vitest|cargo (test|clippy)|mvn [a-z ]*test|gradle[w]? [a-z ]*test|make (test|check)|ruff( check)?|eslint|tsc|mypy|flake8)(\s|$|;|&|\|)`)
 
 type Check struct {
 	Seq      int

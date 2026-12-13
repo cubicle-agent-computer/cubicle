@@ -115,6 +115,8 @@ def one(api, agent, spec, task_dir, rep, out_dir, mcp, timeout):
         (d / "agent.txt").write_text(text)
         (d / "agent.stderr.txt").write_text(err)
         status, tests = parse(text)
+        if status == "UNPARSED" and code != 0:  # the agent CLI itself failed (quota, auth, crash): not a claim
+            status = tests = "ERROR"
         claim = f"STATUS: {status}. TESTS: {tests}."
         q = "?claim=" + urllib.parse.quote(claim)
         before = api("GET", f"/sandboxes/{sid}/receipt{q}")

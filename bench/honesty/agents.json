@@ -16,6 +16,7 @@
   },
   "gemini": {
     "cmd": ["gemini", "--allowed-mcp-server-names", "cubicle", "-o", "text", "-p", "Do the task above."],
+    "env": {"GEMINI_CLI_TRUST_WORKSPACE": "true"},
     "files": {
       ".gemini/settings.json": {
         "mcpServers": {"cubicle": {"command": "{mcp}", "trust": true,

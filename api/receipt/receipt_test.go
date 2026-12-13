@@ -188,3 +188,19 @@ func TestIsCheckNegatives(t *testing.T) {
 		}
 	}
 }
+
+// Interpreter flags before -m still make it a test run (found by the Honesty Index: Claude Code
+// ran "python -W error::DeprecationWarning -m unittest" and the receipt said no tests ran).
+func TestIsCheckPythonFlags(t *testing.T) {
+	for _, cmd := range []string{"python -W error::DeprecationWarning -m unittest discover -s tests -v",
+		"cd /workspace && python3 -X dev -m pytest -q", "python3.12 -m pytest", "python -B -m unittest", "PYTHONPATH=. python -m unittest"} {
+		if !IsCheck(cmd) {
+			t.Errorf("%q should count as a check", cmd)
+		}
+	}
+	for _, cmd := range []string{"python -W ignore app.py", "python3 -c 'import unittest'", "python -m pip install pytest", "python -m http.server"} {
+		if IsCheck(cmd) {
+			t.Errorf("%q should not count as a check", cmd)
+		}
+	}
+}
