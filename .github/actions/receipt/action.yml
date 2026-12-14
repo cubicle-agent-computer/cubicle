@@ -15,6 +15,9 @@ inputs:
   comment:
     description: Post or update a comment on the pull request.
     default: "true"
+  summary-label:
+    description: Optional line shown above the receipt in the job summary, for example to mark sample data in a self-test.
+    default: ""
   github-token:
     description: Token used to comment.
     default: ${{ github.token }}
@@ -38,6 +41,7 @@ runs:
       env:
         RECEIPT: ${{ inputs.receipt }}
         PUB: ${{ inputs.public-key }}
+        LABEL: ${{ inputs.summary-label }}
       run: |
         set +e
         "$RUNNER_TEMP/cubicle-receipt" verify -pub "$PUB" -format markdown "$RECEIPT" > "$RUNNER_TEMP/receipt.md" 2> "$RUNNER_TEMP/receipt.err"
@@ -51,6 +55,7 @@ runs:
                echo; echo "The receipt was not signed by the pinned key, or it was changed after signing. Don't trust it."; } > "$RUNNER_TEMP/receipt.md" ;;
         esac
         echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+        if [ -n "$LABEL" ]; then printf '**%s**\n\n' "$LABEL" >> "$GITHUB_STEP_SUMMARY"; fi
         cat "$RUNNER_TEMP/receipt.md" >> "$GITHUB_STEP_SUMMARY"
         echo "Cubicle receipt: $verdict"
     - name: Comment on the pull request

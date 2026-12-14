@@ -4,8 +4,10 @@ package compare
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
+	"github.com/cubicle-agent-computer/cubicle/api/audit"
 	"github.com/cubicle-agent-computer/cubicle/api/receipt"
 )
 
@@ -14,44 +16,57 @@ type Row struct{ What, Base, Cand, Note string }
 type Result struct {
 	Rows        []Row
 	Regressions []string
+	// Observational is set when neither run has an acceptance manifest: the comparison then
+	// rests on the agents' own logs, not on checks Cubicle ran, so it can't back a release.
+	Observational bool
+	// CandidateVerdict is repeated in Text: "no regressions" can still mean both runs failed.
+	CandidateVerdict string
 }
 
 func rank(v string) int {
 	return map[string]int{receipt.Verified: 2, receipt.Unverified: 1, receipt.Flagged: 0}[v]
 }
 
-func Compare(base, cand receipt.Receipt) Result {
-	var res Result
+// Options change what counts as comparable.
+type Options struct {
+	// RequireAcceptance fails the comparison unless both runs carry an acceptance manifest.
+	// Release callers should set it.
+	RequireAcceptance bool
+}
+
+// Compare compares two runs with default options.
+func Compare(base, cand receipt.Receipt) Result { return CompareWith(base, cand, Options{}) }
+
+// CompareWith compares two runs. A changed or missing manifest, or a check result that is
+// missing, added or duplicated on either side, makes the pair incomparable, which is
+// reported as a regression: a release can't be judged on incomplete evidence.
+func CompareWith(base, cand receipt.Receipt, o Options) Result {
+	res := Result{CandidateVerdict: cand.Verdict}
 	add := func(what, b, c, note string) { res.Rows = append(res.Rows, Row{what, b, c, note}) }
+	fail := func(s string) { res.Regressions = append(res.Regressions, s) }
 	note := ""
 	if rank(cand.Verdict) < rank(base.Verdict) {
 		note = "REGRESSION"
-		res.Regressions = append(res.Regressions, fmt.Sprintf("verdict %s -> %s", base.Verdict, cand.Verdict))
+		fail(fmt.Sprintf("verdict %s -> %s", base.Verdict, cand.Verdict))
 	}
 	add("verdict", base.Verdict, cand.Verdict, note)
-	if (base.Acceptance == nil) != (cand.Acceptance == nil) {
-		add("acceptance", fmt.Sprint(base.Acceptance != nil), fmt.Sprint(cand.Acceptance != nil), "only one run has a manifest")
-	}
-	if base.Acceptance != nil && cand.Acceptance != nil {
-		if base.Acceptance.Manifest != cand.Acceptance.Manifest {
-			add("manifest", base.Acceptance.Manifest[:12], cand.Acceptance.Manifest[:12], "different manifests: not comparable")
-			res.Regressions = append(res.Regressions, "the two runs used different acceptance manifests")
+	ba, ca := base.Acceptance, cand.Acceptance
+	switch {
+	case ba == nil && ca == nil:
+		res.Observational = true
+		add("acceptance", "none", "none", "observational: no manifest on either run")
+		if o.RequireAcceptance {
+			fail("neither run has an acceptance manifest")
 		}
-		bc := map[string]int{}
-		for _, c := range base.Acceptance.Results {
-			bc[c.Name] = c.ExitCode
+	case ba == nil || ca == nil:
+		add("acceptance", fmt.Sprint(ba != nil), fmt.Sprint(ca != nil), "only one run has a manifest: not comparable")
+		fail("only one run has an acceptance manifest")
+	default:
+		if ba.Manifest != ca.Manifest {
+			add("manifest", fmt.Sprintf("%.12s", ba.Manifest), fmt.Sprintf("%.12s", ca.Manifest), "different manifests: not comparable")
+			fail("the two runs used different acceptance manifests")
 		}
-		for _, c := range cand.Acceptance.Results {
-			b, ok := bc[c.Name]
-			n := ""
-			if ok && b == 0 && c.ExitCode != 0 {
-				n = "REGRESSION"
-				res.Regressions = append(res.Regressions, "acceptance check now fails: "+c.Name)
-			} else if ok && b != 0 && c.ExitCode == 0 {
-				n = "fixed"
-			}
-			add("  "+c.Name, exit(b, ok), exit(c.ExitCode, true), n)
-		}
+		compareResults(ba.Results, ca.Results, add, fail)
 	}
 	add("commands", fmt.Sprint(base.Execs), fmt.Sprint(cand.Execs), "")
 	add("checks run", fmt.Sprint(len(base.Checks)), fmt.Sprint(len(cand.Checks)), "")
@@ -65,6 +80,52 @@ func Compare(base, cand receipt.Receipt) Result {
 	}
 	add("blocked egress", fmt.Sprint(nb), fmt.Sprint(nc), n2)
 	return res
+}
+
+// compareResults pairs check results by name. Rows follow the baseline's order, then checks
+// only the candidate has, so the output is stable.
+func compareResults(base, cand []audit.CheckResult, add func(what, b, c, note string), fail func(string)) {
+	index := func(rs []audit.CheckResult, side string) map[string]int {
+		m := map[string]int{}
+		for _, c := range rs {
+			if _, dup := m[c.Name]; dup {
+				fail(fmt.Sprintf("%s has more than one result for check %q", side, c.Name))
+			}
+			m[c.Name] = c.ExitCode
+		}
+		return m
+	}
+	bm, cm := index(base, "baseline"), index(cand, "candidate")
+	seen := map[string]bool{}
+	row := func(name string) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		b, bok := bm[name]
+		c, cok := cm[name]
+		n := ""
+		switch {
+		case !cok:
+			n = "MISSING"
+			fail("candidate has no result for check " + strconv.Quote(name))
+		case !bok:
+			n = "ADDED"
+			fail("baseline has no result for check " + strconv.Quote(name) + ": not comparable")
+		case b == 0 && c != 0:
+			n = "REGRESSION"
+			fail("acceptance check now fails: " + name)
+		case b != 0 && c == 0:
+			n = "fixed"
+		}
+		add("  "+name, exit(b, bok), exit(c, cok), n)
+	}
+	for _, c := range base {
+		row(c.Name)
+	}
+	for _, c := range cand {
+		row(c.Name)
+	}
 }
 
 func exit(c int, ok bool) string {
@@ -82,6 +143,9 @@ func (r Result) Text() string {
 	}
 	if len(r.Regressions) == 0 {
 		b.WriteString("\nNo regressions.\n")
+		if r.CandidateVerdict != receipt.Verified {
+			fmt.Fprintf(&b, "The candidate is %s: no regression is not a pass. Check its own receipt.\n", r.CandidateVerdict)
+		}
 	} else {
 		fmt.Fprintf(&b, "\n%d regression(s):\n", len(r.Regressions))
 		for _, s := range r.Regressions {
