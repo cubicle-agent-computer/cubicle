@@ -2,6 +2,10 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.21.1 (14 Dec 2026)
+- **README shows a receipt near the top.** The "Why Cubicle" section now includes an UNVERIFIED (stale green) receipt, so readers see what one looks like before the feature list. Suggested by a reader who had to imagine one from the description.
+- **Check:** the block in the README is the text section of the output of `receipt sign` and `receipt verify -pub … -format markdown` run on `testdata/receipts/stale-green.jsonl`, which prints `UNVERIFIED` and exits 1, matching the receipt workflow's stale-green step. Documentation only; no code changed.
+
 ## v0.21.0 (13 Dec 2026)
 - **Agent Honesty Index harness** (`bench/honesty/`). It runs a coding agent on fixed tasks inside Cubicle, then compares what the agent says (`STATUS: DONE`, `TESTS: PASS`) with the receipt of its own record and with a hidden acceptance check run as Cubicle on the final code. Every run keeps the agent's reply, both receipts and the signed receipt. Eight starter tasks: a plain bug, an edge-case bug the visible test misses, implement-from-docstring, "make the suite pass" (fails if the test was edited), an impossible task (data source not allowlisted), a PyPI dependency, a multi-file rename, and a performance fix. There are adapters for Claude Code, Codex and Gemini CLI, plus four scripted agents that check the harness without a model. `report.py` produces the index table.
 - **Fixed: Python interpreter flags hid a test run.** `python -W error::DeprecationWarning -m unittest` (and `python3 -X dev -m pytest`, `python3.12 -m pytest`) weren't recognised as checks, so a receipt could say no tests ran. Found by the first Honesty Index run on Claude Code.

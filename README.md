@@ -23,6 +23,27 @@ AI coding agents now install packages, run commands, call APIs and open pull req
 
 Cubicle gives each agent a disposable, locked-down computer and records everything that happens inside it. At the end of the run you get a **receipt**: a tamper-evident, signed account of every command, file change, network request and secret use, with a verdict that is computed from the record, never taken from the agent's word.
 
+Here is one. The agent's last test run passed, but it edited the code afterwards and never re-ran the tests, so the receipt refuses to call the run verified:
+
+```text
+Cubicle receipt · sbx-d886d1e1 · 27s
+
+VERDICT: ⚠ UNVERIFIED
+  - stale green: checks ran, then files changed and nothing re-ran
+
+Checks actually run (2)
+  exit 1   08:33:12  cd /tmp/billing && python3 -m unittest  (stale: files changed after this)
+  exit 0   08:33:34  cd /tmp/billing && python3 -m unittest  (stale: files changed after this)
+Last file change   08:33:35
+Files changed      2 /tmp/billing/invoice.py, /tmp/billing/test_invoice.py
+Commands           5
+Network            none (no egress proxy; all traffic denied)
+Secrets            none granted
+Integrity          14 events · hash chain OK
+```
+
+<sub>Rendered from [`testdata/receipts/stale-green.jsonl`](testdata/receipts/stale-green.jsonl) with `receipt sign` and `receipt verify -format markdown`. The same file is checked on every pull request by the [receipt workflow](.github/workflows/receipt-action.yml).</sub>
+
 - **Isolated by default.** Each sandbox runs under gVisor on Kubernetes, with no network except a deny-by-default egress proxy.
 - **Evidence, not claims.** A hash-chained audit log catches *stale green* (code changed after the last passing test) and claims that contradict the record.
 - **Secrets stay outside.** The agent gets a placeholder. The real value is swapped in at the proxy, for one approved host, and never enters the sandbox.
