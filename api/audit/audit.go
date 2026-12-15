@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/cubicle-agent-computer/cubicle/api/binding"
 )
 
 type Event struct {
@@ -51,6 +53,9 @@ type Event struct {
 	Tree      string        `json:"tree,omitempty"`     // tree digest before the checks
 	TreeAfter string        `json:"tree_after,omitempty"`
 	Results   []CheckResult `json:"results,omitempty"`
+	// Subject names the revision a review ran on. Nil for every unbound event, so older
+	// events serialize, and hash, exactly as before.
+	Subject *binding.Subject `json:"subject,omitempty"`
 	// session_start: the egress policy the sandbox was given (Secrets: "NAME@host" grants)
 	Mode  string   `json:"mode,omitempty"`
 	Allow []string `json:"allow,omitempty"`

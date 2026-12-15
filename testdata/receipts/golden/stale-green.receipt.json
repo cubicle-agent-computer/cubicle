@@ -1,0 +1,45 @@
+{
+  "Sandbox": "sbx-d886d1e1",
+  "Verdict": "UNVERIFIED",
+  "Reasons": [
+    "stale green: checks ran, then files changed and nothing re-ran"
+  ],
+  "Checks": [
+    {
+      "Seq": 5,
+      "Command": "cd /tmp/billing \u0026\u0026 python3 -m unittest",
+      "ExitCode": 1,
+      "End": "2026-12-04T08:33:12.09631188Z",
+      "Stale": true,
+      "Masked": false
+    },
+    {
+      "Seq": 10,
+      "Command": "cd /tmp/billing \u0026\u0026 python3 -m unittest",
+      "ExitCode": 0,
+      "End": "2026-12-04T08:33:34.447792011Z",
+      "Stale": true,
+      "Masked": false
+    }
+  ],
+  "Files": [
+    "/tmp/billing/invoice.py",
+    "/tmp/billing/test_invoice.py"
+  ],
+  "LastWrite": "2026-12-04T08:33:35.744535207Z",
+  "Execs": 5,
+  "Events": 14,
+  "Start": "2026-12-04T08:33:09.364620716Z",
+  "End": "2026-12-04T08:33:35.891493502Z",
+  "Claim": "",
+  "Network": {
+    "Mode": "",
+    "KX": null,
+    "Classical": null,
+    "Allowed": null,
+    "Learned": null,
+    "Blocked": null
+  },
+  "Secrets": null,
+  "ConfigEdits": null
+}

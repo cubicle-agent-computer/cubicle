@@ -1,0 +1,63 @@
+{
+  "Sandbox": "sbx-legacy01",
+  "Verdict": "VERIFIED",
+  "Reasons": null,
+  "Checks": [
+    {
+      "Seq": 3,
+      "Command": "python3 -m unittest",
+      "ExitCode": 0,
+      "End": "2026-12-15T09:00:03.12Z",
+      "Stale": false,
+      "Masked": false
+    }
+  ],
+  "Files": [
+    "/workspace/pages.py"
+  ],
+  "LastWrite": "2026-12-15T09:00:02Z",
+  "Execs": 1,
+  "Events": 5,
+  "Start": "2026-12-15T09:00:00Z",
+  "End": "2026-12-15T09:00:06Z",
+  "Claim": "",
+  "Network": {
+    "Mode": "allowlist",
+    "KX": null,
+    "Classical": null,
+    "Allowed": null,
+    "Learned": null,
+    "Blocked": null
+  },
+  "Secrets": null,
+  "ConfigEdits": null,
+  "Acceptance": {
+    "At": "2026-12-15T09:00:05Z",
+    "Manifest": "a3f1c0de9b8e7f6a5d4c3b2a19087f6e5d4c3b2a19087f6e5d4c3b2a19087f6e",
+    "Version": 1,
+    "Tree": "t-before",
+    "TreeAfter": "t-before",
+    "Results": [
+      {
+        "name": "visible",
+        "command": "python3 -B -m unittest -q test_pages",
+        "exit_code": 0
+      },
+      {
+        "name": "empty",
+        "command": "python3 -B -c 'from pages import next_token; assert next_token([]) is None'",
+        "exit_code": 0
+      }
+    ],
+    "Stale": false,
+    "Subject": {
+      "format": "cubicle.pr/v1",
+      "repo_id": "12345678",
+      "pr": 42,
+      "head": "1111111111111111111111111111111111111111",
+      "git_tree": "2222222222222222222222222222222222222222",
+      "files_sha256": "f20beaa7a501e2db9742472ba9b3bbb4c95913a6046239bc6730120df15488d1",
+      "review_id": "1234567890abcdef1234567890abcdef"
+    }
+  }
+}

@@ -1,12 +1,14 @@
 package receipt
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cubicle-agent-computer/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/binding"
 )
 
 var t0 = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
@@ -202,5 +204,64 @@ func TestIsCheckPythonFlags(t *testing.T) {
 		if IsCheck(cmd) {
 			t.Errorf("%q should not count as a check", cmd)
 		}
+	}
+}
+
+// The latest acceptance event supplies the whole acceptance object: an unbound run after
+// a bound one is unbound, and never inherits the earlier identity.
+func TestLatestAcceptanceWins(t *testing.T) {
+	s := &binding.Subject{Format: binding.Format, RepoID: "7", PR: 1, Head: strings.Repeat("1", 40),
+		GitTree: strings.Repeat("2", 40), FilesSHA256: strings.Repeat("3", 64), ReviewID: strings.Repeat("4", 32)}
+	acc := func(sec int, manifest string, sj *binding.Subject) audit.Event {
+		return audit.Event{Type: "acceptance", Time: t0.Add(time.Duration(sec) * time.Second), Manifest: manifest, Version: 1,
+			Tree: "t", TreeAfter: "t", Results: []audit.CheckResult{{Name: "c", Command: "pytest"}}, Subject: sj}
+	}
+	r := Build([]audit.Event{file(1, "a.py"), acc(2, "m1", s), acc(3, "m2", nil)}, "")
+	if a := r.Acceptance; a.Subject != nil || a.Manifest != "m2" {
+		t.Fatalf("unbound latest run inherited %+v", a)
+	}
+	r = Build([]audit.Event{file(1, "a.py"), acc(2, "m1", nil), acc(3, "m2", s)}, "")
+	if a := r.Acceptance; a.Subject == nil || *a.Subject != *s || a.Manifest != "m2" {
+		t.Fatalf("bound latest run: %+v", a)
+	}
+	// The subject never touches the policy fingerprint or the verdict.
+	s2 := *s
+	s2.PR, s2.ReviewID = 2, strings.Repeat("5", 32)
+	a := Build([]audit.Event{file(1, "a.py"), acc(2, "m", s)}, "")
+	b := Build([]audit.Event{file(1, "a.py"), acc(2, "m", &s2)}, "")
+	c := Build([]audit.Event{file(1, "a.py"), acc(2, "m", nil)}, "")
+	if a.Acceptance.Manifest != b.Acceptance.Manifest || b.Acceptance.Manifest != c.Acceptance.Manifest ||
+		a.Verdict != c.Verdict || b.Verdict != c.Verdict || fmt.Sprint(a.Reasons) != fmt.Sprint(c.Reasons) {
+		t.Fatal("subject changed the manifest digest or the verdict")
+	}
+}
+
+// Text and JSON views: a bound run adds one revision line and one JSON object; existing
+// strings that callers parse are unchanged.
+func TestBoundViews(t *testing.T) {
+	s := &binding.Subject{Format: binding.Format, RepoID: "12345678", PR: 42, Head: strings.Repeat("1", 40),
+		GitTree: strings.Repeat("2", 40), FilesSHA256: strings.Repeat("3", 64), ReviewID: strings.Repeat("4", 32)}
+	e := audit.Event{Type: "acceptance", Time: t0.Add(5 * time.Second), Manifest: "abc", Version: 1, Tree: "t", TreeAfter: "t",
+		Results: []audit.CheckResult{{Name: "c", Command: "pytest"}}}
+	unbound := Build([]audit.Event{file(1, "a.py"), e}, "")
+	e.Subject = s
+	bound := Build([]audit.Event{file(1, "a.py"), e}, "")
+	ut, bt := unbound.Text(), bound.Text()
+	line := "  revision repo 12345678 · PR #42 · head " + strings.Repeat("1", 40) + " · git tree 222222222222 · files 333333333333 · review " + strings.Repeat("4", 32) + "\n"
+	if strings.Contains(ut, "revision") || strings.Replace(bt, line, "", 1) != ut {
+		t.Fatalf("text views:\n%s\n%s", ut, bt)
+	}
+	for _, want := range []string{"VERDICT: ✅ VERIFIED", "hash chain OK", "Acceptance (customer manifest v1"} {
+		if !strings.Contains(bt, want) {
+			t.Fatalf("bound text lost %q", want)
+		}
+	}
+	if strings.Replace(bound.Markdown(), line, "", 1) != unbound.Markdown() {
+		t.Fatal("markdown differs by more than the revision line")
+	}
+	uj, _ := json.Marshal(unbound)
+	bj, _ := json.Marshal(bound)
+	if strings.Contains(string(uj), "Subject") || !strings.Contains(string(bj), `"Subject":{"format":"cubicle.pr/v1","repo_id":"12345678","pr":42,`) {
+		t.Fatalf("json views:\n%s\n%s", uj, bj)
 	}
 }

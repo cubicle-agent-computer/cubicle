@@ -27,6 +27,20 @@
     },
     {
       "type": "cryptographic-asset",
+      "bom-ref": "alg-sha1",
+      "name": "SHA-1",
+      "description": "Git object IDs only: the review exporter checks each blob it reads against its Git ID. Not used for signatures or as a content digest (that is SHA-256, cubicle-files-v1).",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.14.3.2.26"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
       "bom-ref": "alg-sha384",
       "name": "SHA-384",
       "cryptoProperties": {
@@ -185,6 +199,7 @@
     {
       "ref": "cubicle",
       "dependsOn": [
+        "alg-sha1",
         "alg-sha256",
         "alg-sha384",
         "alg-sha512",

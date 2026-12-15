@@ -149,15 +149,49 @@ func Sign(r Receipt, k Keys) (Envelope, error) {
 // stripped ML-DSA signature fails, and so does a payload re-signed with ECDSA alone when
 // the verifier holds the ML-DSA key.
 func Verify(env Envelope, pub PublicKeys) (Receipt, error) {
+	st, err := verify(env, pub)
+	return st.Receipt, err
+}
+
+// ErrUnbound means the signatures are valid but the receipt names no revision: it is
+// readable as a legacy receipt and never passes strict review.
+var ErrUnbound = errors.New("signature verified · revision unbound")
+
+// VerifyStrict is Verify for review decisions. It requires both pinned public keys, a v2
+// payload that lists both algorithms, and an acceptance run bound to a valid subject.
+// An unbound receipt with valid signatures returns its receipt and ErrUnbound. It does
+// not compare the subject with the reviewer's own values: the caller must.
+func VerifyStrict(env Envelope, pub PublicKeys) (Receipt, error) {
+	if pub.EC == nil || pub.PQ == nil {
+		return Receipt{}, fmt.Errorf("strict verification needs both an %s and an %s public key", Alg, AlgPQ)
+	}
+	st, err := verify(env, pub)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if st.Format != Format || len(st.SigAlgs) != 2 || st.SigAlgs[0] != Alg || st.SigAlgs[1] != AlgPQ {
+		return Receipt{}, fmt.Errorf("strict verification needs a %s payload signed with %s and %s", Format, Alg, AlgPQ)
+	}
+	r := st.Receipt
+	if r.Acceptance == nil || r.Acceptance.Subject == nil {
+		return r, ErrUnbound
+	}
+	if err := r.Acceptance.Subject.Validate(); err != nil {
+		return r, fmt.Errorf("%w: %v", ErrUnbound, err)
+	}
+	return r, nil
+}
+
+func verify(env Envelope, pub PublicKeys) (Statement, error) {
 	if env.PayloadType != PayloadType {
-		return Receipt{}, fmt.Errorf("payload type %q", env.PayloadType)
+		return Statement{}, fmt.Errorf("payload type %q", env.PayloadType)
 	}
 	if pub.EC == nil {
-		return Receipt{}, errors.New("an ECDSA public key is required")
+		return Statement{}, errors.New("an ECDSA public key is required")
 	}
 	body, err := base64.StdEncoding.DecodeString(env.Payload)
 	if err != nil {
-		return Receipt{}, err
+		return Statement{}, err
 	}
 	msg := pae(env.PayloadType, body)
 	h := sha512.Sum384(msg)
@@ -175,33 +209,33 @@ func Verify(env Envelope, pub PublicKeys) (Receipt, error) {
 		}
 	}
 	if !okEC {
-		return Receipt{}, errors.New("no valid ECDSA signature from this key")
+		return Statement{}, errors.New("no valid ECDSA signature from this key")
 	}
 	if pub.PQ != nil && !okPQ {
-		return Receipt{}, errors.New("no valid ML-DSA-65 signature from this key")
+		return Statement{}, errors.New("no valid ML-DSA-65 signature from this key")
 	}
 	var st Statement
 	if err := json.Unmarshal(body, &st); err != nil {
-		return Receipt{}, err
+		return Statement{}, err
 	}
 	switch st.Format {
 	case FormatV1:
 		if st.SigAlg != Alg || pub.PQ != nil {
-			return Receipt{}, fmt.Errorf("v1 receipt (ECDSA only) where %s is required", AlgPQ)
+			return Statement{}, fmt.Errorf("v1 receipt (ECDSA only) where %s is required", AlgPQ)
 		}
 	case Format:
 		for _, a := range st.SigAlgs {
 			if a == AlgPQ && !okPQ {
-				return Receipt{}, errors.New("payload says ML-DSA-65 signed it, but no ML-DSA key or signature checked")
+				return Statement{}, errors.New("payload says ML-DSA-65 signed it, but no ML-DSA key or signature checked")
 			}
 			if a != Alg && a != AlgPQ {
-				return Receipt{}, fmt.Errorf("unknown signature algorithm %q", a)
+				return Statement{}, fmt.Errorf("unknown signature algorithm %q", a)
 			}
 		}
 	default:
-		return Receipt{}, fmt.Errorf("unexpected format %q", st.Format)
+		return Statement{}, fmt.Errorf("unexpected format %q", st.Format)
 	}
-	return st.Receipt, nil
+	return st, nil
 }
 
 // LoadOrCreateKey reads a PKCS#8 P-384 key, creating it (mode 0600) if it doesn't exist.
