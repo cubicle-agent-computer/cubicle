@@ -1,0 +1,57 @@
+# Manual strict review of a pull request (plan Spec E). Copy to .github/workflows/ on the
+# protected default branch, with the approved policy at .cubicle/policy.json and the reviewer's
+# pinned public-key bundle at .cubicle/review-key.pem. Replace CUBICLE_SHA (twice) with the full
+# commit ID of the Cubicle release you reviewed. Same-repository pull requests only.
+#
+# Advisory: a manual run reports on the default branch, not on the pull request's head, so its
+# green status does not protect the pull request. Keep ordinary CI required.
+name: cubicle-review (manual, advisory)
+on:
+  workflow_dispatch:
+    inputs:
+      pr: {description: "Pull request number", required: true, type: string}
+      review_id: {description: "Review ID the reviewer issued (32 hex)", required: true, type: string}
+      evidence_commit: {description: "Full ID of the evidence commit holding proofs/<review_id>.json", required: true, type: string}
+permissions:
+  contents: read
+  pull-requests: read
+concurrency: cubicle-review-${{ inputs.pr }}
+jobs:
+  review:
+    name: Cubicle strict review (advisory)
+    # Only from the protected default branch: policy, keys and verifier come from there.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check who asked, and the inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ACTOR: ${{ github.triggering_actor }}
+          PR: ${{ inputs.pr }}
+          RID: ${{ inputs.review_id }}
+          EV: ${{ inputs.evidence_commit }}
+        run: |
+          [[ $PR =~ ^[1-9][0-9]{0,18}$ && $RID =~ ^[0-9a-f]{32}$ && $EV =~ ^[0-9a-f]{40}$ ]] || { echo "::error::pr, review_id or evidence_commit is malformed"; exit 2; }
+          perm=$(gh api "repos/$REPO/collaborators/$ACTOR/permission" --jq .permission)
+          case $perm in admin|maintain|write) ;; *) echo "::error::$ACTOR may not request reviews ($perm)"; exit 2 ;; esac
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, the protected default branch
+      - id: pr
+        uses: cubicle-agent-computer/cubicle/.github/actions/review-pr@CUBICLE_SHA
+        with:
+          pr: ${{ inputs.pr }}
+          review-id: ${{ inputs.review_id }}
+          evidence-commit: ${{ inputs.evidence_commit }}
+      - uses: cubicle-agent-computer/cubicle/.github/actions/receipt@CUBICLE_SHA
+        with:
+          mode: strict
+          receipt: ${{ steps.pr.outputs.receipt }}
+          public-key: .cubicle/review-key.pem
+          policy: .cubicle/policy.json
+          git-dir: ${{ steps.pr.outputs.git-dir }}
+          head: ${{ steps.pr.outputs.head }}
+          repo-id: ${{ steps.pr.outputs.repo-id }}
+          pr: ${{ inputs.pr }}
+          review-id: ${{ inputs.review_id }}
+          evidence-unavailable: ${{ steps.pr.outputs.unavailable }}

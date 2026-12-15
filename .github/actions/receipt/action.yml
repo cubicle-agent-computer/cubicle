@@ -1,42 +1,107 @@
 name: Cubicle receipt
 description: >
-  Verify a signed Cubicle receipt against your pinned key and post it on the pull request,
-  so reviewers see what the agent actually ran before they read the diff.
+  Verify a signed Cubicle receipt against your pinned key. In signature mode (the default) it
+  shows the receipt and can post it on the pull request. In strict mode it decides whether the
+  proof shows the approved checks passing on exactly the expected commit, and writes a
+  restricted summary; only PASS passes.
 inputs:
+  mode:
+    description: "signature (verify the receipt's signatures and show it) or strict (the review decision; needs the strict inputs below)."
+    default: signature
   receipt:
-    description: Path to the signed receipt (DSSE envelope JSON, from `accept -o` or `GET /sandboxes/{id}/receipt?format=signed`).
+    description: Path to the signed receipt (DSSE envelope JSON, from `accept -o`, `attest -o` or `GET /sandboxes/{id}/receipt?format=signed`). In strict mode a missing file is reported as no evidence.
     required: true
   public-key:
     description: "Path to the pinned receipt public-key bundle (PEM, from GET /receipt-key.pem): P-384 plus ML-DSA-65. Both signatures are then required. Keep it in the repo, not fetched at run time."
     required: true
   fail-unless-verified:
-    description: Fail this step unless the verdict is VERIFIED.
+    description: "Signature mode: fail this step unless the verdict is VERIFIED. Strict mode always fails unless the decision is PASS."
     default: "true"
   comment:
-    description: Post or update a comment on the pull request.
+    description: "Signature mode: post or update a comment on the pull request. Strict mode never comments."
+    default: "true"
+  policy:
+    description: "Strict: the approved policy file, from the protected branch."
+    default: ""
+  git-dir:
+    description: "Strict: a Git object store holding the head (the review-pr Action's git-dir output)."
+    default: ""
+  head:
+    description: "Strict: the full commit ID under review."
+    default: ""
+  repo-id:
+    description: "Strict: the repository's numeric ID."
+    default: ""
+  pr:
+    description: "Strict: the pull request number."
+    default: ""
+  review-id:
+    description: "Strict: the review ID that was requested (32 hex)."
+    default: ""
+  evidence-unavailable:
+    description: "Strict: empty, or missing / access when there is no proof to verify (the review-pr Action's unavailable output)."
+    default: ""
+  recheck-head:
+    description: "Strict: read the pull request's head again after verifying (needs pull-requests: read). A moved head is SUPERSEDED."
     default: "true"
   summary-label:
     description: Optional line shown above the receipt in the job summary, for example to mark sample data in a self-test.
     default: ""
   github-token:
-    description: Token used to comment.
+    description: Token used to comment (signature mode) or to read the pull request's head again (strict mode).
     default: ${{ github.token }}
 outputs:
   verdict:
-    description: VERIFIED, UNVERIFIED, FLAGGED, or SIGNATURE_FAILURE
+    description: "Signature mode: VERIFIED, UNVERIFIED, FLAGGED, or SIGNATURE_FAILURE"
     value: ${{ steps.verify.outputs.verdict }}
+  decision:
+    description: "Strict mode: PASS, FAIL, ERROR, INVALID, MISMATCH or SUPERSEDED"
+    value: ${{ steps.strict.outputs.decision }}
+  reason:
+    description: "Strict mode: the first applicable reason, for example MATCHED or HEAD_MISMATCH"
+    value: ${{ steps.strict.outputs.reason }}
+  reviewed-head:
+    description: "Strict mode: the head the proof is for (empty unless the proof is authentic)"
+    value: ${{ steps.strict.outputs.reviewed-head }}
 runs:
   using: composite
   steps:
-    - uses: actions/setup-go@v5
+    - name: Check the mode
+      shell: bash
+      env: {MODE: "${{ inputs.mode }}"}
+      run: case $MODE in signature|strict) ;; *) echo "::error::mode must be signature or strict"; exit 2 ;; esac
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version-file: ${{ github.action_path }}/../../../api/go.mod
         cache: false
     - name: Build verifier
       shell: bash
       run: cd "$GITHUB_ACTION_PATH/../../../api" && go build -o "$RUNNER_TEMP/cubicle-receipt" ./cmd/receipt
+    - name: Strict review
+      id: strict
+      if: inputs.mode == 'strict'
+      shell: bash
+      env:
+        VERIFIER: ${{ runner.temp }}/cubicle-receipt
+        OUT: ${{ runner.temp }}
+        RECEIPT: ${{ inputs.receipt }}
+        PUB: ${{ inputs.public-key }}
+        POLICY: ${{ inputs.policy }}
+        STORE: ${{ inputs.git-dir }}
+        HEAD: ${{ inputs.head }}
+        REPO_ID: ${{ inputs.repo-id }}
+        PR: ${{ inputs.pr }}
+        REVIEW_ID: ${{ inputs.review-id }}
+        UNAVAILABLE: ${{ inputs.evidence-unavailable }}
+        RECHECK: ${{ inputs.recheck-head }}
+        ADVISORY: ${{ github.event_name == 'workflow_dispatch' }}
+        LABEL: ${{ inputs.summary-label }}
+        GH_REPO: ${{ github.repository }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: '"$GITHUB_ACTION_PATH/strict.sh"'
     - name: Verify receipt
       id: verify
+      if: inputs.mode == 'signature'
       shell: bash
       env:
         RECEIPT: ${{ inputs.receipt }}
@@ -59,7 +124,7 @@ runs:
         cat "$RUNNER_TEMP/receipt.md" >> "$GITHUB_STEP_SUMMARY"
         echo "Cubicle receipt: $verdict"
     - name: Comment on the pull request
-      if: inputs.comment == 'true' && github.event_name == 'pull_request'
+      if: inputs.mode == 'signature' && inputs.comment == 'true' && github.event_name == 'pull_request'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
@@ -79,7 +144,7 @@ runs:
           echo "::warning::Couldn't post the receipt as a PR comment (pull requests from forks get a read-only token). The verdict is in the job summary."
         fi
     - name: Gate
-      if: inputs.fail-unless-verified == 'true' && steps.verify.outputs.verdict != 'VERIFIED'
+      if: inputs.mode == 'signature' && inputs.fail-unless-verified == 'true' && steps.verify.outputs.verdict != 'VERIFIED'
       shell: bash
       run: |
         echo "::error::Cubicle receipt is ${{ steps.verify.outputs.verdict }}, not VERIFIED"

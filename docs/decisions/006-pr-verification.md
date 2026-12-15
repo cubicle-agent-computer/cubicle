@@ -79,5 +79,25 @@ Expected file digests: golden vector (`a.txt` = `41 0a`, `src/b.bin` = `00 ff`) 
 
 Expected outcomes for the reference fixture are in `examples/review/README.md`; `make review-e2e` checks every one against real commits on Docker.
 
+## Installed commands and the GitHub workflow (P4)
+
+- One installed command, `cubicle`, wraps the tools: `review-server` (the review instance, with
+  its keys and audit logs in `~/.cubicle/review`), `attest`, `verify` (`-strict` for the
+  decision), `receipt`, `compare` and `replay`. Releases package them for every target;
+  `make install-e2e` installs one from a local URL and runs the review and local-mode tests
+  against the install with no Go on the path.
+- The receipt Action has two explicit modes. `signature` (the default) is unchanged. `strict`
+  takes the expected identity, Git store, review ID and policy as inputs, reads the verifier's
+  JSON as data, checks it against the verifier's exit status, re-reads the pull request's head,
+  and writes a restricted summary through `receipt summary`. Missing, malformed or
+  inconsistent verifier output is `ERROR VERIFIER_FAILED`; a moved head is `SUPERSEDED`; no
+  proof is `ERROR NO_EVIDENCE`; an unreadable one is `ERROR NO_ACCESS`. Only `PASS` exits 0 or
+  shows green. Strict mode never comments.
+- The review-pr Action resolves an open, same-repository pull request into the expected base,
+  fetches its head into a new bare store and checks the SHA, and reads the proof from a separate
+  evidence commit that is not on the pull request's branch. Nothing from the pull request runs.
+- `examples/review/review.yml` is manual and advisory: it reports on the default branch and does
+  not protect the pull request's head. A SHA-specific check from a GitHub App is later work.
+
 ## Out of scope
 Signature verification alone stays as it is for existing callers of the Action. Automatic status enforcement, merge queues and hosted storage are separate proposals (see 007).
