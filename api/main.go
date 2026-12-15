@@ -40,7 +40,7 @@ type Server struct {
 	ips    map[string]string              // sandbox id -> pod IP (the proxy's identity for it)
 	egress *Egress
 	nmu    sync.Mutex              // serialises network-event pulls
-	netSeq map[string]int          // sandbox id -> last proxy event seq recorded
+	netCur map[string]NetCursor    // sandbox id -> how far its proxy events are recorded
 	snapAt map[string]time.Time    // sandbox id -> when the last snapshot was taken
 	pols   map[string]EgressPolicy // sandbox id -> its registered policy (for re-registration)
 	// revoked holds sandboxes whose network is cut but whose kill isn't confirmed: only
@@ -95,7 +95,7 @@ func main() {
 	}
 	s := &Server{kube: backend, key: key, rec: rec,
 		pods: map[string]string{}, snap: map[string]map[string]FileInfo{}, smu: map[string]*sync.Mutex{},
-		ips: map[string]string{}, netSeq: map[string]int{}, snapAt: map[string]time.Time{}, pols: map[string]EgressPolicy{},
+		ips: map[string]string{}, netCur: map[string]NetCursor{}, snapAt: map[string]time.Time{}, pols: map[string]EgressPolicy{},
 		revoked: map[string]bool{}, public: os.Getenv("CUBICLE_PUBLIC_URL"),
 		egress: &Egress{URL: os.Getenv("CUBICLE_EGRESS_URL"), Token: os.Getenv("CUBICLE_EGRESS_TOKEN")}}
 	keyPath := os.Getenv("CUBICLE_RECEIPT_KEY")
@@ -576,7 +576,11 @@ func (s *Server) watchEgress(every time.Duration) {
 		s.nmu.Lock()
 		for _, r := range regs {
 			err := s.egress.Register(context.Background(), r.ip, r.p)
-			s.netSeq[r.id] = 0 // the new proxy numbers events from 1
+			if c := s.netCur[r.id]; c.Boot == "" {
+				// A proxy that doesn't name its run: the new one numbers events from 1.
+				// (Otherwise recordNetwork sees the restart and records the possible loss.)
+				s.netCur[r.id] = NetCursor{}
+			}
 			reason := "egress proxy restarted; policy re-registered"
 			if err != nil {
 				reason = "egress proxy restarted; re-registration failed: " + err.Error()
@@ -597,18 +601,22 @@ func (s *Server) recordNetwork(id string) error {
 	}
 	s.nmu.Lock()
 	defer s.nmu.Unlock()
-	evs, seq, err := s.egress.Events(context.Background(), id, s.netSeq[id])
+	evs, cur, gaps, err := s.egress.Events(context.Background(), id, s.netCur[id])
 	if err != nil {
 		log.Printf("egress events %s: %v", id, err)
 		return nil
+	}
+	// A gap goes in the same write as the events after it: the receipt is then incomplete.
+	for i := len(gaps) - 1; i >= 0; i-- {
+		evs = append([]audit.Event{{Type: "incomplete", Reason: gaps[i]}}, evs...)
 	}
 	if len(evs) > 0 {
 		if _, err := s.rec.Record(id, evs...); err != nil {
 			log.Printf("network events %s: %v", id, err)
 			return err
 		}
-		s.netSeq[id] = seq
 	}
+	s.netCur[id] = cur
 	return nil
 }
 

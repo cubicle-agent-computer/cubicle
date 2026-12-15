@@ -105,6 +105,8 @@ func adminRoutes(st *State, token string) http.Handler {
 	m.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) {
 		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 		w.Header().Set("Content-Type", "application/json")
+		// Event numbers restart with the proxy: the boot id says which run they belong to.
+		w.Header().Set("X-Cubicle-Boot", bootID)
 		json.NewEncoder(w).Encode(st.Events(r.URL.Query().Get("sandbox"), after))
 	})
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })

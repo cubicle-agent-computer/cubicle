@@ -136,6 +136,8 @@ func (s *session) revoke() int {
 	return n
 }
 
+// maxEvents is how many events the proxy keeps per sandbox. Older ones are dropped; their
+// numbers are skipped, so a reader that falls behind sees the gap in Seq.
 const maxEvents = 10000
 
 type State struct {

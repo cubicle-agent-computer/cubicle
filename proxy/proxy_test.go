@@ -249,3 +249,28 @@ func TestAdminAuth(t *testing.T) {
 		t.Fatalf("bad mode: %d", rec.Code)
 	}
 }
+
+// Review finding 7: dropped events leave a gap in Seq, and each events response names
+// the proxy run its numbers belong to.
+func TestEventsDropOldestAndNameTheBoot(t *testing.T) {
+	st := NewState(nil, nil)
+	for i := 0; i < maxEvents+2; i++ {
+		st.emit(Event{Sandbox: "s", Host: "h"})
+	}
+	evs := st.Events("s", 0)
+	if len(evs) != maxEvents || evs[0].Seq != 3 || evs[len(evs)-1].Seq != maxEvents+2 {
+		t.Fatalf("kept %d, first %d", len(evs), evs[0].Seq)
+	}
+	srv := httptest.NewServer(adminRoutes(st, "0123456789abcdef"))
+	defer srv.Close()
+	req, _ := http.NewRequest("GET", srv.URL+"/v1/events?sandbox=s&after=10001", nil)
+	req.Header.Set("Authorization", "Bearer 0123456789abcdef")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get("X-Cubicle-Boot") != bootID || bootID == "" {
+		t.Fatalf("boot header %q", resp.Header.Get("X-Cubicle-Boot"))
+	}
+}

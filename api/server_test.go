@@ -103,7 +103,7 @@ func testServer(t *testing.T, b Backend) (*Server, func(method, path, body strin
 	}
 	s := &Server{kube: b, key: "k", rec: rec,
 		pods: map[string]string{}, snap: map[string]map[string]FileInfo{}, smu: map[string]*sync.Mutex{},
-		ips: map[string]string{}, netSeq: map[string]int{}, snapAt: map[string]time.Time{}, pols: map[string]EgressPolicy{},
+		ips: map[string]string{}, netCur: map[string]NetCursor{}, snapAt: map[string]time.Time{}, pols: map[string]EgressPolicy{},
 		revoked: map[string]bool{}, egress: &Egress{}}
 	h := s.routes()
 	do := func(method, path, body string) (int, string) {

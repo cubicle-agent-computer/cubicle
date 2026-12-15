@@ -49,6 +49,12 @@ type netEvent struct {
 func (e *Egress) Enabled() bool { return e != nil && e.URL != "" }
 
 func (e *Egress) do(ctx context.Context, method, path string, body any, out any) error {
+	_, err := e.doH(ctx, method, path, body, out)
+	return err
+}
+
+// doH is do, also returning the response headers.
+func (e *Egress) doH(ctx context.Context, method, path string, body any, out any) (http.Header, error) {
 	var rd *bytes.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -62,16 +68,16 @@ func (e *Egress) do(ctx context.Context, method, path string, body any, out any)
 	req.Header.Set("Authorization", "Bearer "+e.Token)
 	resp, err := e.c.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("egress %s %s: %s", method, path, resp.Status)
+		return nil, fmt.Errorf("egress %s %s: %s", method, path, resp.Status)
 	}
 	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
+		return resp.Header, json.NewDecoder(resp.Body).Decode(out)
 	}
-	return nil
+	return resp.Header, nil
 }
 
 // Boot returns the proxy's boot id; it changes when the proxy restarts.
@@ -104,18 +110,55 @@ func (e *Egress) Revoke(ctx context.Context, ip string) (int, error) {
 	return r.Closed, err
 }
 
-// Events returns the sandbox's connection events after seq `after`, as audit events.
-func (e *Egress) Events(ctx context.Context, sandbox string, after int) ([]audit.Event, int, error) {
-	var evs []netEvent
-	if err := e.do(ctx, "GET", fmt.Sprintf("/v1/events?sandbox=%s&after=%d", sandbox, after), nil, &evs); err != nil {
-		return nil, after, err
+// NetCursor is how far the audit log has read one sandbox's proxy events. Boot is the
+// proxy run the numbers belong to ("" for a proxy that doesn't say).
+type NetCursor struct {
+	Seq  int
+	Boot string
+}
+
+// Events returns the sandbox's connection events after cur, as audit events, with the
+// cursor to use next and one reason per gap: events the proxy dropped before they were read
+// (a jump in Seq), or a proxy restart since the last read (whatever it hadn't handed over
+// is gone). A restart is detected from the response itself, so the new run's events are
+// read from the start.
+func (e *Egress) Events(ctx context.Context, sandbox string, cur NetCursor) ([]audit.Event, NetCursor, []string, error) {
+	get := func(after int) ([]netEvent, string, error) {
+		var evs []netEvent
+		h, err := e.doH(ctx, "GET", fmt.Sprintf("/v1/events?sandbox=%s&after=%d", sandbox, after), nil, &evs)
+		return evs, h.Get("X-Cubicle-Boot"), err
+	}
+	evs, boot, err := get(cur.Seq)
+	if err != nil {
+		return nil, cur, nil, err
+	}
+	var gaps []string
+	if boot != "" && cur.Boot != "" && boot != cur.Boot {
+		gaps = append(gaps, "the egress proxy restarted: connection events it had not handed over yet are lost")
+		cur.Seq = 0
+		var again string
+		if evs, again, err = get(0); err != nil {
+			return nil, cur, nil, err
+		}
+		if again != boot {
+			return nil, cur, nil, fmt.Errorf("egress proxy restarted again while its events were read")
+		}
+	}
+	if boot != "" {
+		cur.Boot = boot
 	}
 	out := make([]audit.Event, 0, len(evs))
 	for _, n := range evs {
+		if n.Seq <= cur.Seq {
+			continue // already read
+		}
+		if n.Seq != cur.Seq+1 {
+			gaps = append(gaps, fmt.Sprintf("%d connection event(s) were dropped by the egress proxy before they were recorded", n.Seq-cur.Seq-1))
+		}
 		out = append(out, audit.Event{Type: "network", Time: n.Time, Method: n.Method, Host: n.Host, Port: n.Port,
 			Decision: n.Decision, Reason: n.Reason, Status: n.Status, BytesUp: n.BytesUp, BytesDown: n.BytesDown,
 			DurationMs: n.DurationMs, TLS: n.TLS, Secrets: n.Secrets})
-		after = n.Seq
+		cur.Seq = n.Seq
 	}
-	return out, after, nil
+	return out, cur, gaps, nil
 }
