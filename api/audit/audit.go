@@ -163,6 +163,17 @@ func (r *Recorder) Record(sandbox string, evs ...Event) ([]Event, error) {
 	return out, nil
 }
 
+// ReadPending reads the sandbox's log together with the number of events whose write failed
+// and that the log does not note yet (the audit_gap the next successful Record writes). Both
+// come from one moment, under the write lock, so a gap is counted once: either pending or in
+// the log. Pending counts live in memory only and do not survive a restart.
+func (r *Recorder) ReadPending(sandbox string) ([]Event, int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	evs, err := Read(r.Path(sandbox))
+	return evs, r.gaps[sandbox], err
+}
+
 // append writes b at the end of the log, or leaves the log exactly as it was.
 func (r *Recorder) append(sandbox string, b []byte) error {
 	open := r.open
