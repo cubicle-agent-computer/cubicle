@@ -67,6 +67,7 @@ type Receipt struct {
 	ConfigEdits []string    // agent or CI configuration the agent changed
 	Acceptance  *Acceptance `json:",omitempty"`
 	ReplayURL   string      `json:",omitempty"`
+	Incomplete  []string    `json:",omitempty"` // evidence the record is missing; never VERIFIED
 }
 
 // Acceptance is the customer's manifest, run by Cubicle (not the agent) on the final tree.
@@ -92,6 +93,8 @@ type Revoke struct {
 	NetworkMs int64 // network and credentials cut
 	KillMs    int64 // pod force-deleted
 	Closed    int   // live connections cut
+	// KillUnconfirmed: the network was cut but the pod's kill failed (revoke must be retried).
+	KillUnconfirmed bool `json:",omitempty"`
 }
 
 // ignoredRE matches build caches that tools write as a side effect. They stay in the raw
@@ -166,8 +169,14 @@ func Build(evs []audit.Event, claim string) Receipt {
 		if r.Sandbox == "" {
 			r.Sandbox, r.Start = e.Sandbox, e.Time
 		}
-		r.End = e.Time
+		if e.Time.After(r.End) { // events can arrive out of time order (acceptance carries its start)
+			r.End = e.Time
+		}
 		switch e.Type {
+		case audit.GapType:
+			r.Incomplete = append(r.Incomplete, fmt.Sprintf("%d event(s) could not be written to the audit log", e.Size))
+		case "incomplete":
+			r.Incomplete = append(r.Incomplete, e.Reason)
 		case "exec":
 			r.Execs++
 			if IsCheck(e.Command) && e.ExitCode != nil {
@@ -183,7 +192,7 @@ func Build(evs []audit.Event, claim string) Receipt {
 		case "acceptance":
 			r.Acceptance = &Acceptance{At: e.Time, Manifest: e.Manifest, Version: e.Version, Tree: e.Tree, TreeAfter: e.TreeAfter, Results: e.Results, Subject: e.Subject}
 		case "revoke":
-			r.Revoke = &Revoke{At: e.Time, NetworkMs: e.DurationMs, KillMs: e.RevokeKillMs, Closed: e.Closed}
+			r.Revoke = &Revoke{At: e.Time, NetworkMs: e.DurationMs, KillMs: e.RevokeKillMs, Closed: e.Closed, KillUnconfirmed: e.Reason != ""}
 		case "network":
 			m := nets[e.Decision]
 			if m == nil {
@@ -295,6 +304,9 @@ func Build(evs []audit.Event, claim string) Receipt {
 		case len(failed) > 0:
 			r.Verdict = Flagged
 			r.Reasons = append(r.Reasons, "acceptance failed: "+strings.Join(failed, ", "))
+		case !measured(a.Tree) || !measured(a.TreeAfter):
+			r.Verdict = Unverified
+			r.Reasons = append(r.Reasons, "the work tree was not measured both before and after the acceptance checks")
 		case a.Tree != a.TreeAfter:
 			r.Verdict = Flagged
 			r.Reasons = append(r.Reasons, "the acceptance checks changed the tree they were checking")
@@ -304,6 +316,14 @@ func Build(evs []audit.Event, claim string) Receipt {
 		case len(a.Results) == 0:
 			r.Verdict = Unverified
 			r.Reasons = append(r.Reasons, "the acceptance manifest has no checks")
+		}
+	}
+	if len(r.Incomplete) > 0 {
+		if r.Verdict == Verified {
+			r.Verdict = Unverified
+		}
+		for _, why := range r.Incomplete {
+			r.Reasons = append(r.Reasons, "record incomplete: "+why)
 		}
 	}
 	// The claim is checked against the test evidence only (checks and acceptance), not
@@ -327,6 +347,10 @@ func Build(evs []audit.Event, claim string) Receipt {
 	}
 	return r
 }
+
+// measured reports whether a tree digest was taken. Older API versions wrote
+// "unavailable" when the measurement failed.
+func measured(d string) bool { return d != "" && d != "unavailable" }
 
 // Markdown renders the receipt for a pull-request comment.
 func (r Receipt) Markdown() string {
@@ -477,8 +501,12 @@ func (r Receipt) Text() string {
 		if rv.NetworkMs == 0 {
 			cut = "<1"
 		}
-		fmt.Fprintf(&b, "REVOKED            %s: network and credentials cut in %s ms, pod killed in %d ms, %d live connection(s) closed\n",
-			rv.At.Format("15:04:05"), cut, rv.KillMs, rv.Closed)
+		killed := fmt.Sprintf("pod killed in %d ms", rv.KillMs)
+		if rv.KillUnconfirmed {
+			killed = "pod kill NOT confirmed"
+		}
+		fmt.Fprintf(&b, "REVOKED            %s: network and credentials cut in %s ms, %s, %d live connection(s) closed\n",
+			rv.At.Format("15:04:05"), cut, killed, rv.Closed)
 	}
 	if r.ReplayURL != "" {
 		fmt.Fprintf(&b, "Replay             %s\n", r.ReplayURL)

@@ -99,7 +99,7 @@ flowchart LR
 
 - **Placeholder injection.** Grant `GH_TOKEN` for `api.github.com` and the agent receives `cubicle-secret-GH_TOKEN`. For that host only, the proxy terminates TLS, swaps in the real value, and scrubs it from the response, so an echoing server can't hand it back. Plain HTTP never gets a secret.
 - **Post-quantum TLS.** Intercepted connections use hybrid `X25519MLKEM768` key exchange by default, and the receipt records it.
-- **One-call revoke.** `POST /sandboxes/{id}/revoke` cuts network and credentials at the proxy, closes live connections, then force-deletes the pod. Timings are returned and recorded.
+- **One-call revoke.** `POST /sandboxes/{id}/revoke` cuts network and credentials at the proxy, closes live connections, then force-deletes the pod. Timings are returned and recorded. If the kill can't be confirmed the call returns `502` and can be retried.
 
 ### Evidence and compliance tooling
 
@@ -196,12 +196,14 @@ A valid signature means the receipt you passed in wasn't changed after signing. 
 | `PUT` | `/sandboxes/{id}/files?path=` | raw bytes | `204` |
 | `GET` | `/sandboxes/{id}/files?path=` | — | raw bytes |
 | `DELETE` | `/sandboxes/{id}` | — | `204` (the proxy policy is revoked first) |
-| `POST` | `/sandboxes/{id}/revoke` | — | `{network_cut_ms, killed_ms, connections_closed}` |
+| `POST` | `/sandboxes/{id}/revoke` | — | `{network_cut_ms, killed_ms, connections_closed}`; `502` if the kill isn't confirmed (the network stays cut, only revoke and delete still work on the sandbox: retry revoke) |
 | `GET` | `/sandboxes/{id}/receipt` | `claim=`, `format=json\|text\|markdown\|signed` | the receipt |
-| `POST` | `/sandboxes/{id}/accept` | acceptance manifest; `format=` as above | the receipt after Cubicle runs the manifest |
+| `POST` | `/sandboxes/{id}/accept` | acceptance manifest; `format=` as above | the receipt after Cubicle runs the manifest; `502` if the work tree can't be measured before (no checks run) or after (the receipt is UNVERIFIED) |
 | `GET` | `/sandboxes/{id}/replay` | `claim=` | Replay (HTML) |
 | `GET` | `/sandboxes/{id}/policy` | — | Learning mode: proposed allowlist |
 | `GET` | `/receipt-key.pem` | — | receipt public-key bundle |
+
+A call whose events can't be written to the audit log returns `500` (a command may already have run). The next successful write records an `audit_gap`, and that sandbox's receipt is never VERIFIED.
 
 <details>
 <summary><b>Acceptance manifest</b></summary>

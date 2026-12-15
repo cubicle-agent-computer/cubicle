@@ -8,7 +8,10 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"math"
 	"net/http"
@@ -40,9 +43,12 @@ type Server struct {
 	netSeq map[string]int          // sandbox id -> last proxy event seq recorded
 	snapAt map[string]time.Time    // sandbox id -> when the last snapshot was taken
 	pols   map[string]EgressPolicy // sandbox id -> its registered policy (for re-registration)
-	signer receipt.Keys            // signs receipts (ECDSA P-384 + ML-DSA-65)
-	ship   *shipper                // copies audit batches and signed receipts to S3 (optional)
-	public string                  // base URL for Replay links in receipts (optional)
+	// revoked holds sandboxes whose network is cut but whose kill isn't confirmed: only
+	// revoke (to retry) and destroy reach them.
+	revoked map[string]bool
+	signer  receipt.Keys // signs receipts (ECDSA P-384 + ML-DSA-65)
+	ship    *shipper     // copies audit batches and signed receipts to S3 (optional)
+	public  string       // base URL for Replay links in receipts (optional)
 }
 
 func main() {
@@ -90,7 +96,7 @@ func main() {
 	s := &Server{kube: backend, key: key, rec: rec,
 		pods: map[string]string{}, snap: map[string]map[string]FileInfo{}, smu: map[string]*sync.Mutex{},
 		ips: map[string]string{}, netSeq: map[string]int{}, snapAt: map[string]time.Time{}, pols: map[string]EgressPolicy{},
-		public: os.Getenv("CUBICLE_PUBLIC_URL"),
+		revoked: map[string]bool{}, public: os.Getenv("CUBICLE_PUBLIC_URL"),
 		egress: &Egress{URL: os.Getenv("CUBICLE_EGRESS_URL"), Token: os.Getenv("CUBICLE_EGRESS_TOKEN")}}
 	keyPath := os.Getenv("CUBICLE_RECEIPT_KEY")
 	if keyPath == "" {
@@ -179,11 +185,17 @@ func fail(w http.ResponseWriter, code int, err error) {
 func (s *Server) pod(w http.ResponseWriter, r *http.Request) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p, ok := s.pods[r.PathValue("id")]
+	id := r.PathValue("id")
+	p, ok := s.pods[id]
 	if !ok {
 		reply(w, http.StatusNotFound, map[string]string{"error": "no such sandbox"})
+		return p, false
 	}
-	return p, ok
+	if s.revoked[id] && r.Method != http.MethodDelete && !strings.HasSuffix(r.URL.Path, "/revoke") {
+		reply(w, http.StatusConflict, map[string]string{"error": "sandbox revoked; its kill is not confirmed: retry revoke"})
+		return p, false
+	}
+	return p, true
 }
 
 // createReq is the optional body of POST /sandboxes: the sandbox's egress policy.
@@ -261,15 +273,26 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.mu.Lock()
-	s.pods[id], s.snap[id], s.smu[id], s.ips[id], s.snapAt[id] = pod, base, &sync.Mutex{}, ip, time.Now().UTC()
-	s.mu.Unlock()
 	names, phs := []string{}, map[string]string{}
 	for _, g := range req.Secrets {
 		names = append(names, g.Name+"@"+g.Host)
 		phs[g.Name] = placeholder(g.Name)
 	}
-	s.rec.Record(id, audit.Event{Type: "session_start", Time: start.UTC(), Mode: req.Mode, Allow: req.Allow, Secrets: names})
+	// A sandbox whose start can't be recorded is never handed out.
+	if _, err := s.rec.Record(id, audit.Event{Type: "session_start", Time: start.UTC(), Mode: req.Mode, Allow: req.Allow, Secrets: names}); err != nil {
+		if ip != "" {
+			s.egress.Revoke(context.Background(), ip)
+		}
+		s.kube.Release(context.Background(), id)
+		s.mu.Lock()
+		delete(s.pols, id)
+		s.mu.Unlock()
+		fail(w, http.StatusInternalServerError, errAudit)
+		return
+	}
+	s.mu.Lock()
+	s.pods[id], s.snap[id], s.smu[id], s.ips[id], s.snapAt[id] = pod, base, &sync.Mutex{}, ip, time.Now().UTC()
+	s.mu.Unlock()
 	reply(w, http.StatusCreated, map[string]any{
 		"id": id, "claim_ms": claimed.Milliseconds(), "ready_ms": time.Since(start).Milliseconds(),
 		"egress":  map[string]any{"enabled": s.egress.Enabled(), "mode": req.Mode, "allow": req.Allow},
@@ -302,14 +325,22 @@ func (s *Server) exec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := res.ExitCode
-	evs, _ := s.rec.Record(r.PathValue("id"), audit.Event{Type: "exec", Time: start, Command: req.Cmd, ExitCode: &code,
+	id := r.PathValue("id")
+	evs, err := s.rec.Record(id, audit.Event{Type: "exec", Time: start, Command: req.Cmd, ExitCode: &code,
 		DurationMs: res.Millis, StdoutBytes: len(res.Stdout), StderrBytes: len(res.Stderr)})
-	seq := 0
-	if len(evs) == 1 {
-		seq = evs[0].Seq
+	if err != nil {
+		log.Printf("exec %s: %v", id, err)
+		fail(w, http.StatusInternalServerError, errAudit)
+		return
 	}
-	s.recordFileChanges(r.PathValue("id"), pod, seq)
-	s.recordNetwork(r.PathValue("id"))
+	if err := s.recordFileChanges(id, pod, evs[0].Seq); err != nil && !errors.Is(err, errSnapshot) {
+		fail(w, http.StatusInternalServerError, errAudit)
+		return
+	}
+	if err := s.recordNetwork(id); err != nil {
+		fail(w, http.StatusInternalServerError, errAudit)
+		return
+	}
 	reply(w, http.StatusOK, res)
 }
 
@@ -323,7 +354,10 @@ func (s *Server) writeFile(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusBadGateway, map[string]any{"error": "write failed", "stderr": res.Stderr})
 		return
 	}
-	s.recordFileChanges(r.PathValue("id"), pod, 0)
+	if err := s.recordFileChanges(r.PathValue("id"), pod, 0); err != nil && !errors.Is(err, errSnapshot) {
+		fail(w, http.StatusInternalServerError, errAudit)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -346,7 +380,12 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	s.recordNetwork(id)
+	// Network events must reach the log before the sandbox goes: if they can't, keep it so
+	// destroy can be retried.
+	if err := s.recordNetwork(id); err != nil {
+		fail(w, http.StatusInternalServerError, errAudit)
+		return
+	}
 	s.mu.Lock()
 	ip := s.ips[id]
 	s.mu.Unlock()
@@ -355,7 +394,10 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadGateway, err)
 			return
 		}
-		s.recordNetwork(id) // connections the revoke just closed
+		if err := s.recordNetwork(id); err != nil { // connections the revoke just closed
+			fail(w, http.StatusInternalServerError, errAudit)
+			return
+		}
 	}
 	if err := s.kube.Release(r.Context(), id); err != nil {
 		fail(w, http.StatusBadGateway, err)
@@ -368,32 +410,48 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 	delete(s.ips, id)
 	delete(s.snapAt, id)
 	delete(s.pols, id)
+	delete(s.revoked, id)
 	s.mu.Unlock()
-	s.rec.Record(id, audit.Event{Type: "session_end"})
+	if _, err := s.rec.Record(id, audit.Event{Type: "session_end"}); err != nil {
+		fail(w, http.StatusInternalServerError, fmt.Errorf("sandbox destroyed, but %w", errAudit))
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// errAudit is what callers see when the audit log can't be written. The detail is logged.
+var errAudit = errors.New("the audit log could not be written; this sandbox's record is incomplete")
+
+// errSnapshot means the guest's file list couldn't be read. The last good snapshot is
+// kept, so the changes are found by the next snapshot that works.
+var errSnapshot = errors.New("file snapshot failed")
+
 // recordFileChanges diffs the guest filesystem against the last snapshot and records one
 // file event per change. Event time is the file's own mtime, so receipts can order edits
-// against checks exactly when they ran as separate commands.
-func (s *Server) recordFileChanges(id, pod string, execSeq int) {
+// against checks exactly when they ran as separate commands. The new snapshot replaces the
+// old one only once its events are in the log.
+func (s *Server) recordFileChanges(id, pod string, execSeq int) error {
 	s.mu.Lock()
 	m := s.smu[id]
 	s.mu.Unlock()
 	if m == nil {
-		return
+		return nil
 	}
 	m.Lock()
 	defer m.Unlock()
 	taken := time.Now().UTC()
 	cur, err := s.kube.Snapshot(context.Background(), pod)
+	if errors.Is(err, errTruncated) {
+		// Changes can't be tracked past the limit. Say so in the record; keep the last snapshot.
+		_, rerr := s.rec.Record(id, audit.Event{Type: "incomplete", Reason: err.Error()})
+		return rerr
+	}
 	if err != nil {
 		log.Printf("snapshot %s: %v", id, err)
-		return
+		return fmt.Errorf("%w: %v", errSnapshot, err)
 	}
 	s.mu.Lock()
 	prev, prevAt := s.snap[id], s.snapAt[id]
-	s.snap[id], s.snapAt[id] = cur, taken
 	s.mu.Unlock()
 	var evs []audit.Event
 	// A change found now happened after the previous snapshot, whatever its mtime says:
@@ -422,8 +480,15 @@ func (s *Server) recordFileChanges(id, pod string, execSeq int) {
 	}
 	sort.Slice(evs, func(i, j int) bool { return evs[i].Path < evs[j].Path })
 	if len(evs) > 0 {
-		s.rec.Record(id, evs...)
+		if _, err := s.rec.Record(id, evs...); err != nil {
+			log.Printf("file events %s: %v", id, err)
+			return err
+		}
 	}
+	s.mu.Lock()
+	s.snap[id], s.snapAt[id] = cur, taken
+	s.mu.Unlock()
+	return nil
 }
 
 // revoke is the kill switch: cut the sandbox's network and credentials first (the
@@ -448,10 +513,26 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 		closed = n
 	}
 	netMs := time.Since(start).Milliseconds()
-	s.kube.Kill(r.Context(), pod)
-	s.kube.Release(r.Context(), id)
+	killErr := s.kube.Kill(r.Context(), pod)
+	if killErr == nil {
+		killErr = s.kube.Release(r.Context(), id)
+	}
 	killMs := time.Since(start).Milliseconds()
-	s.recordNetwork(id)
+	netErr := s.recordNetwork(id)
+	ev := audit.Event{Type: "revoke", Time: start.UTC(), DurationMs: netMs, RevokeKillMs: killMs, Closed: closed}
+	if killErr != nil {
+		// The network is cut, but the pod may still run. Keep the sandbox so revoke can be
+		// retried, and refuse everything else on it.
+		log.Printf("revoke %s: %v", id, killErr)
+		ev.RevokeKillMs, ev.Reason = 0, "kill not confirmed"
+		s.mu.Lock()
+		s.revoked[id] = true
+		s.mu.Unlock()
+		s.rec.Record(id, ev)
+		reply(w, http.StatusBadGateway, map[string]any{"error": "network and credentials cut, but the sandbox was not confirmed killed: retry revoke",
+			"network_cut_ms": netMs, "connections_closed": closed})
+		return
+	}
 	s.mu.Lock()
 	delete(s.pods, id)
 	delete(s.snap, id)
@@ -459,8 +540,12 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	delete(s.ips, id)
 	delete(s.snapAt, id)
 	delete(s.pols, id)
+	delete(s.revoked, id)
 	s.mu.Unlock()
-	s.rec.Record(id, audit.Event{Type: "revoke", Time: start.UTC(), DurationMs: netMs, RevokeKillMs: killMs, Closed: closed})
+	if _, err := s.rec.Record(id, ev); err != nil || netErr != nil {
+		fail(w, http.StatusInternalServerError, fmt.Errorf("sandbox revoked and killed, but %w", errAudit))
+		return
+	}
 	reply(w, http.StatusOK, map[string]any{"network_cut_ms": netMs, "killed_ms": killMs, "connections_closed": closed})
 }
 
@@ -504,21 +589,27 @@ func (s *Server) watchEgress(every time.Duration) {
 }
 
 // recordNetwork pulls the sandbox's new connection events from the proxy into its audit log.
-func (s *Server) recordNetwork(id string) {
+// The cursor moves only once the events are written. It returns audit write errors; a
+// proxy that can't be reached is logged (gap detection is separate).
+func (s *Server) recordNetwork(id string) error {
 	if !s.egress.Enabled() {
-		return
+		return nil
 	}
 	s.nmu.Lock()
 	defer s.nmu.Unlock()
 	evs, seq, err := s.egress.Events(context.Background(), id, s.netSeq[id])
 	if err != nil {
 		log.Printf("egress events %s: %v", id, err)
-		return
+		return nil
 	}
 	if len(evs) > 0 {
-		s.rec.Record(id, evs...)
+		if _, err := s.rec.Record(id, evs...); err != nil {
+			log.Printf("network events %s: %v", id, err)
+			return err
+		}
 		s.netSeq[id] = seq
 	}
+	return nil
 }
 
 // policy proposes an allowlist from what the sandbox tried to reach (Learning mode).
@@ -533,7 +624,9 @@ func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) build(id, claim string) (receipt.Receipt, []audit.Event, error) {
-	s.recordNetwork(id)
+	if err := s.recordNetwork(id); err != nil {
+		return receipt.Receipt{}, nil, errAudit
+	}
 	evs, err := audit.Read(s.rec.Path(id))
 	if err != nil {
 		return receipt.Receipt{}, nil, err
@@ -550,7 +643,11 @@ func (s *Server) build(id, claim string) (receipt.Receipt, []audit.Event, error)
 func (s *Server) receipt(w http.ResponseWriter, r *http.Request) {
 	rc, _, err := s.build(r.PathValue("id"), r.URL.Query().Get("claim"))
 	if err != nil {
-		fail(w, http.StatusNotFound, err)
+		code := http.StatusInternalServerError
+		if errors.Is(err, fs.ErrNotExist) {
+			code = http.StatusNotFound
+		}
+		fail(w, code, err)
 		return
 	}
 	s.sendReceipt(w, r.URL.Query().Get("format"), rc)
@@ -602,6 +699,14 @@ type Manifest struct {
 	} `json:"checks"`
 }
 
+// checkCommand runs one acceptance check in workdir. Every command of the check depends
+// on the directory change, not just the first ("cd X && a; b" would run b anywhere).
+func checkCommand(workdir, run string) string {
+	return "cd " + shellQuote(workdir) + " || exit 97; " + run
+}
+
+var hex64RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 const treeDigest = `cd "$1" && find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -path '*/.pytest_cache/*' -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1`
 
 func (s *Server) accept(w http.ResponseWriter, r *http.Request) {
@@ -619,37 +724,72 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256(raw)
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
 	defer cancel()
-	s.recordFileChanges(id, pod, 0) // anything the agent left unrecorded
-	start := time.Now().UTC()
-	digest := func() string {
-		res, err := s.kube.ExecArgs(ctx, pod, "sh", "-c", treeDigest, "_", m.Workdir)
-		if err != nil || res.ExitCode != 0 {
-			return "unavailable"
-		}
-		return strings.TrimSpace(res.Stdout)
+	// Anything the agent left unrecorded must be in the log before the checks run.
+	if err := s.recordFileChanges(id, pod, 0); err != nil {
+		fail(w, http.StatusBadGateway, errors.New("could not record the sandbox's files before acceptance; no checks ran"))
+		return
 	}
-	tree := digest()
+	start := time.Now().UTC()
+	digest := func() (string, error) {
+		res, err := s.kube.ExecArgs(ctx, pod, "sh", "-c", treeDigest, "_", m.Workdir)
+		if err == nil && res.ExitCode != 0 {
+			err = fmt.Errorf("exit %d", res.ExitCode)
+		}
+		if err != nil {
+			return "", err
+		}
+		d := strings.TrimSpace(res.Stdout)
+		if !hex64RE.MatchString(d) {
+			return "", errors.New("unexpected digest output")
+		}
+		return d, nil
+	}
+	tree, err := digest()
+	if err != nil {
+		log.Printf("accept %s: tree digest: %v", id, err)
+		fail(w, http.StatusBadGateway, errors.New("could not measure the work tree; no checks ran"))
+		return
+	}
 	var results []audit.CheckResult
 	for _, c := range m.Checks {
-		cmd := "cd " + shellQuote(m.Workdir) + " && " + c.Run
+		cmd := checkCommand(m.Workdir, c.Run)
 		t0 := time.Now().UTC()
 		res, err := s.kube.Exec(ctx, pod, cmd)
 		code := res.ExitCode
 		if err != nil {
 			code = -1
 		}
-		evs, _ := s.rec.Record(id, audit.Event{Type: "exec", Actor: "cubicle", Name: c.Name, Time: t0, Command: cmd,
+		evs, err := s.rec.Record(id, audit.Event{Type: "exec", Actor: "cubicle", Name: c.Name, Time: t0, Command: cmd,
 			ExitCode: &code, DurationMs: res.Millis, StdoutBytes: len(res.Stdout), StderrBytes: len(res.Stderr)})
-		seq := 0
-		if len(evs) == 1 {
-			seq = evs[0].Seq
+		if err != nil {
+			fail(w, http.StatusInternalServerError, errAudit)
+			return
 		}
-		s.recordFileChanges(id, pod, seq)
+		if err := s.recordFileChanges(id, pod, evs[0].Seq); err != nil {
+			fail(w, http.StatusBadGateway, errors.New("could not record file changes during acceptance"))
+			return
+		}
 		results = append(results, audit.CheckResult{Name: c.Name, Command: c.Run, ExitCode: code})
 	}
-	s.recordNetwork(id)
-	s.rec.Record(id, audit.Event{Type: "acceptance", Time: start, Manifest: hex.EncodeToString(sum[:]), Version: m.Version,
-		Tree: tree, TreeAfter: digest(), Results: results})
+	if err := s.recordNetwork(id); err != nil {
+		fail(w, http.StatusInternalServerError, errAudit)
+		return
+	}
+	after, aerr := digest()
+	if aerr != nil {
+		log.Printf("accept %s: tree digest after checks: %v", id, aerr)
+	}
+	// Recorded either way: without the second digest the receipt says the tree was not
+	// measured and is never VERIFIED.
+	if _, err := s.rec.Record(id, audit.Event{Type: "acceptance", Time: start, Manifest: hex.EncodeToString(sum[:]), Version: m.Version,
+		Tree: tree, TreeAfter: after, Results: results}); err != nil {
+		fail(w, http.StatusInternalServerError, errAudit)
+		return
+	}
+	if aerr != nil {
+		fail(w, http.StatusBadGateway, errors.New("could not measure the work tree after the checks; the receipt is not verified"))
+		return
+	}
 	rc, _, err := s.build(id, r.URL.Query().Get("claim"))
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err)

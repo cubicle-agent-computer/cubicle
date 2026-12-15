@@ -2,6 +2,7 @@ package audit
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -96,5 +97,83 @@ func TestSubjectSurvivesReload(t *testing.T) {
 	os.WriteFile(r2.Path("s"), []byte(strings.Replace(string(b), `"pr":42`, `"pr":43`, 1)), 0o644)
 	if _, err := Read(r2.Path("s")); err == nil {
 		t.Fatal("edited subject kept the chain")
+	}
+}
+
+// flaky writes only `room` bytes of each write while full is set, then fails, like a disk
+// that fills up mid-line.
+type flaky struct {
+	*os.File
+	full    *bool
+	noTrunc bool
+	room    int
+}
+
+func (f flaky) Write(b []byte) (int, error) {
+	if *f.full {
+		n, _ := f.File.Write(b[:f.room])
+		return n, errors.New("no space left on device")
+	}
+	return f.File.Write(b)
+}
+
+func (f flaky) Truncate(n int64) error {
+	if f.noTrunc {
+		return errors.New("read-only file system")
+	}
+	return f.File.Truncate(n)
+}
+
+func flakyRecorder(t *testing.T, full *bool, noTrunc bool) *Recorder {
+	r, _ := NewRecorder(t.TempDir())
+	r.open = func(p string) (logFile, error) {
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		return flaky{File: f, full: full, noTrunc: noTrunc, room: 20}, err
+	}
+	return r
+}
+
+func TestFailedWriteLeavesChainIntact(t *testing.T) {
+	full := false
+	r := flakyRecorder(t, &full, false)
+	if _, err := r.Record("s", Event{Type: "exec", Command: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	full = true
+	if _, err := r.Record("s", Event{Type: "exec", Command: "two"}, Event{Type: "file", Path: "x"}); err == nil {
+		t.Fatal("a failed write reported success")
+	}
+	full = false
+	got, err := r.Record("s", Event{Type: "exec", Command: "three"})
+	if err != nil || len(got) != 1 || got[0].Command != "three" || got[0].Seq != 3 {
+		t.Fatalf("after recovery: %v %+v", err, got)
+	}
+	evs, err := Read(r.Path("s"))
+	if err != nil || len(evs) != 3 {
+		t.Fatalf("log after a failed write: %v, %d events", err, len(evs))
+	}
+	if g := evs[1]; g.Type != GapType || g.Size != 2 || g.Seq != 2 {
+		t.Fatalf("want a gap note for 2 lost events at seq 2, got %+v", g)
+	}
+	// The gap is noted once.
+	r.Record("s", Event{Type: "exec", Command: "four"})
+	evs, _ = Read(r.Path("s"))
+	if len(evs) != 4 || evs[3].Type != "exec" {
+		t.Fatalf("gap noted twice: %+v", evs[3])
+	}
+}
+
+// If the partial line can't be removed, the log no longer verifies and is never extended.
+func TestUnrepairableWriteStopsTheLog(t *testing.T) {
+	full := false
+	r := flakyRecorder(t, &full, true)
+	r.Record("s", Event{Type: "exec", Command: "one"})
+	full = true
+	if _, err := r.Record("s", Event{Type: "exec", Command: "two"}); err == nil || !strings.Contains(err.Error(), "partial write") {
+		t.Fatalf("want the truncate failure reported, got %v", err)
+	}
+	full = false
+	if _, err := r.Record("s", Event{Type: "exec", Command: "three"}); err == nil {
+		t.Fatal("appended after a partial line")
 	}
 }

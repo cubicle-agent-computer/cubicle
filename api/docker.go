@@ -160,8 +160,7 @@ func (d Docker) ReadFile(ctx context.Context, pod, path string) (ExecResult, err
 }
 
 func (d Docker) Kill(ctx context.Context, pod string) error {
-	_, err := d.get(ctx, "rm", "-f", pod)
-	return err
+	return d.Release(ctx, pod) // the container is the pod: removing it kills it; gone counts as done
 }
 
 func (d Docker) Release(ctx context.Context, id string) error {
@@ -174,8 +173,5 @@ func (d Docker) Release(ctx context.Context, id string) error {
 
 func (d Docker) Snapshot(ctx context.Context, pod string) (map[string]FileInfo, error) {
 	r, err := d.run(ctx, nil, "exec", pod, "sh", "-c", snapshotCmd)
-	if err != nil {
-		return nil, err
-	}
-	return parseSnapshot(r.Stdout), nil
+	return parseSnapshot(r, err)
 }

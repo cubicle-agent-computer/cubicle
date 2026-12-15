@@ -126,12 +126,12 @@ func (k Kube) ReadFile(ctx context.Context, pod, path string) (ExecResult, error
 
 // Kill force-deletes the pod now (no grace period); used by revoke.
 func (k Kube) Kill(ctx context.Context, pod string) error {
-	_, err := k.get(ctx, "delete", "pod", pod, "--grace-period=0", "--force", "--wait=false")
+	_, err := k.get(ctx, "delete", "pod", pod, "--grace-period=0", "--force", "--wait=false", "--ignore-not-found") // a retry finds it gone
 	return err
 }
 
 func (k Kube) Release(ctx context.Context, id string) error {
-	_, err := k.get(ctx, "delete", "sandboxclaim", id, "--wait=false")
+	_, err := k.get(ctx, "delete", "sandboxclaim", id, "--wait=false", "--ignore-not-found")
 	return err
 }
 
@@ -145,15 +145,30 @@ type FileInfo struct {
 // events for everything a command changed, including changes made by scripts and subprocesses.
 func (k Kube) Snapshot(ctx context.Context, pod string) (map[string]FileInfo, error) {
 	r, err := k.run(ctx, nil, "exec", pod, "--", "sh", "-c", snapshotCmd)
+	return parseSnapshot(r, err)
+}
+
+// snapshotMax is the most files a snapshot lists. The command prints one more line so a
+// longer list is detected, never silently cut.
+const snapshotMax = 5000
+
+// The script itself always exits 0 (find complains about missing dirs), so a nonzero exit
+// means the exec failed: the guest is gone or unreachable, not empty.
+const snapshotCmd = `find /tmp /home /workspace -xdev -type f -printf '%p\t%s\t%T@\n' 2>/dev/null | head -n 5001; true`
+
+var errTruncated = fmt.Errorf("file list over %d files: file changes are not tracked past this point", snapshotMax)
+
+func parseSnapshot(r ExecResult, err error) (map[string]FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseSnapshot(r.Stdout), nil
-}
-
-const snapshotCmd = `find /tmp /home /workspace -xdev -type f -printf '%p\t%s\t%T@\n' 2>/dev/null | head -n 5000; true`
-
-func parseSnapshot(out string) map[string]FileInfo {
+	if r.ExitCode != 0 {
+		return nil, fmt.Errorf("snapshot exited %d: %.200s", r.ExitCode, strings.TrimSpace(r.Stderr))
+	}
+	out := strings.TrimSuffix(r.Stdout, "\n")
+	if strings.Count(out, "\n") >= snapshotMax {
+		return nil, errTruncated
+	}
 	m := map[string]FileInfo{}
 	for _, line := range strings.Split(out, "\n") {
 		var fi FileInfo
@@ -165,5 +180,5 @@ func parseSnapshot(out string) map[string]FileInfo {
 		fmt.Sscan(parts[2], &fi.MTime)
 		m[parts[0]] = fi
 	}
-	return m
+	return m, nil
 }

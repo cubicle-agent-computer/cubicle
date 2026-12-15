@@ -61,6 +61,9 @@ func CompareWith(base, cand receipt.Receipt, o Options) Result {
 	case ba == nil || ca == nil:
 		add("acceptance", fmt.Sprint(ba != nil), fmt.Sprint(ca != nil), "only one run has a manifest: not comparable")
 		fail("only one run has an acceptance manifest")
+	case !digest(ba.Manifest) || !digest(ca.Manifest):
+		add("manifest", fmt.Sprintf("%.12s", ba.Manifest), fmt.Sprintf("%.12s", ca.Manifest), "manifest digest not recorded: not comparable")
+		fail("an acceptance run has no manifest digest")
 	default:
 		if ba.Manifest != ca.Manifest {
 			add("manifest", fmt.Sprintf("%.12s", ba.Manifest), fmt.Sprintf("%.12s", ca.Manifest), "different manifests: not comparable")
@@ -154,3 +157,7 @@ func (r Result) Text() string {
 	}
 	return b.String()
 }
+
+// digest reports whether a manifest digest was recorded. An empty one never makes two
+// runs comparable (review finding 6: imported or incomplete records).
+func digest(m string) bool { return strings.TrimSpace(m) != "" }

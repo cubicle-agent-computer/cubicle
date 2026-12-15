@@ -85,25 +85,41 @@ type Recorder struct {
 	Dir    string
 	mu     sync.Mutex
 	chains map[string]*chain
+	gaps   map[string]int // sandbox -> events whose write failed, not yet noted in the log
 	// Sink, if set, gets every batch after it is written locally, in order (e.g. to ship
 	// it to S3). It must not block.
 	Sink func(sandbox string, evs []Event, lines []byte)
+	// open opens the log for appending; tests replace it to simulate a full disk.
+	open func(path string) (logFile, error)
+}
+
+type logFile interface {
+	io.Writer
+	Stat() (os.FileInfo, error)
+	Truncate(size int64) error
+	Close() error
 }
 
 func NewRecorder(dir string) (*Recorder, error) {
-	return &Recorder{Dir: dir, chains: map[string]*chain{}}, os.MkdirAll(dir, 0o755)
+	return &Recorder{Dir: dir, chains: map[string]*chain{}, gaps: map[string]int{}}, os.MkdirAll(dir, 0o755)
 }
 
 func (r *Recorder) Path(sandbox string) string { return filepath.Join(r.Dir, sandbox+".jsonl") }
 
+// GapType is the event the recorder writes first after a failed write: Count events
+// (Size) are missing from the log, so no receipt built from it is complete.
+const GapType = "audit_gap"
+
 // Record appends events for one sandbox atomically and returns them with seq and hashes set.
+// If the write fails, the log is left as it was (a partial line is cut off), the chain
+// doesn't advance, and the next successful Record starts with an audit_gap event.
 func (r *Recorder) Record(sandbox string, evs ...Event) ([]Event, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.chains[sandbox]
 	if c == nil {
-		// First write since this process started: continue an existing log's chain (the
-		// API may have restarted mid-session). A log that doesn't verify is never extended.
+		// First write since this process started (or since a failed write): continue the
+		// chain the log on disk actually has. A log that doesn't verify is never extended.
 		c = &chain{}
 		old, err := Read(r.Path(sandbox))
 		if err != nil && !os.IsNotExist(err) {
@@ -114,31 +130,61 @@ func (r *Recorder) Record(sandbox string, evs ...Event) ([]Event, error) {
 		}
 		r.chains[sandbox] = c
 	}
-	f, err := os.OpenFile(r.Path(sandbox), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	out := append([]Event(nil), evs...)
+	if n := r.gaps[sandbox]; n > 0 {
+		out = append([]Event{{Type: GapType, Size: int64(n), Reason: "events could not be written to the audit log"}}, out...)
+	}
+	seq, prev := c.seq, c.prev
+	var batch bytes.Buffer
+	for i := range out {
+		seq++
+		out[i].Seq, out[i].Sandbox, out[i].Prev = seq, sandbox, prev
+		if out[i].Time.IsZero() {
+			out[i].Time = time.Now().UTC()
+		}
+		out[i].Hash = hashOf(out[i])
+		prev = out[i].Hash
+		b, _ := json.Marshal(out[i])
+		batch.Write(append(b, '\n'))
+	}
+	if err := r.append(sandbox, batch.Bytes()); err != nil {
+		r.gaps[sandbox] += len(evs)
+		delete(r.chains, sandbox) // re-read the log on the next write
+		return nil, fmt.Errorf("audit log %s: %w", sandbox, err)
+	}
+	c.seq, c.prev = seq, prev
+	delete(r.gaps, sandbox)
+	if r.Sink != nil && len(out) > 0 {
+		r.Sink(sandbox, out, batch.Bytes())
+	}
+	if len(out) > len(evs) {
+		out = out[1:] // the caller gets back the events it passed
+	}
+	return out, nil
+}
+
+// append writes b at the end of the log, or leaves the log exactly as it was.
+func (r *Recorder) append(sandbox string, b []byte) error {
+	open := r.open
+	if open == nil {
+		open = func(p string) (logFile, error) { return os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) }
+	}
+	f, err := open(r.Path(sandbox))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
-	var batch bytes.Buffer
-	w := bufio.NewWriter(io.MultiWriter(f, &batch))
-	for i := range evs {
-		c.seq++
-		evs[i].Seq, evs[i].Sandbox, evs[i].Prev = c.seq, sandbox, c.prev
-		if evs[i].Time.IsZero() {
-			evs[i].Time = time.Now().UTC()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		if terr := f.Truncate(st.Size()); terr != nil {
+			return fmt.Errorf("%w; cutting the partial write also failed: %v", err, terr)
 		}
-		evs[i].Hash = hashOf(evs[i])
-		c.prev = evs[i].Hash
-		b, _ := json.Marshal(evs[i])
-		w.Write(append(b, '\n'))
+		return err
 	}
-	if err := w.Flush(); err != nil {
-		return evs, err
-	}
-	if r.Sink != nil && len(evs) > 0 {
-		r.Sink(sandbox, evs, batch.Bytes())
-	}
-	return evs, nil
+	return nil
 }
 
 // Read loads a log and verifies the hash chain and sequence.
