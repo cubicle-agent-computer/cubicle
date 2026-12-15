@@ -197,7 +197,7 @@ A valid signature means the receipt you passed in wasn't changed after signing. 
 | `GET` | `/sandboxes/{id}/files?path=` | — | raw bytes |
 | `DELETE` | `/sandboxes/{id}` | — | `204` (the proxy policy is revoked first) |
 | `POST` | `/sandboxes/{id}/revoke` | — | `{network_cut_ms, killed_ms, connections_closed}`; `502` if the kill isn't confirmed (the network stays cut, only revoke and delete still work on the sandbox: retry revoke) |
-| `GET` | `/sandboxes/{id}/receipt` | `claim=`, `format=json\|text\|markdown\|signed` | the receipt |
+| `GET` | `/sandboxes/{id}/receipt` | `claim=`, `format=json\|text\|markdown\|signed\|bundle` | the receipt (`bundle`: `{"receipt", "text"}` from one read of the log) |
 | `POST` | `/sandboxes/{id}/accept` | acceptance manifest; `format=` as above | the receipt after Cubicle runs the manifest; `502` if the work tree can't be measured before (no checks run) or after (the receipt is UNVERIFIED) |
 | `GET` | `/sandboxes/{id}/replay` | `claim=` | Replay (HTML) |
 | `GET` | `/sandboxes/{id}/policy` | — | Learning mode: proposed allowlist |

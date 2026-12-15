@@ -43,7 +43,7 @@ printf 'import urllib.request\nprint(urllib.request.urlopen("http://echo.cubicle
 [ "$(run 'python3 /tmp/get.py' | j 'd["stdout"].strip()')" = ok ] || fail "egress through proxy (by service name)"
 run 'mkdir -p /tmp/t && printf "import unittest\nclass T(unittest.TestCase):\n  def test(self): pass\n" > /tmp/t/test_x.py && cd /tmp/t && python3 -m unittest -q' >/dev/null
 rc=$(c "$URL/sandboxes/$ID/receipt?format=text")
-echo "$rc" | grep -q VERIFIED && echo "$rc" | grep -q "✓ echo.cubicle-test.svc.cluster.local:80" || fail "receipt: $rc"
+echo "$rc" | has VERIFIED && echo "$rc" | has "✓ echo.cubicle-test.svc.cluster.local:80" || fail "receipt: $rc"
 ok "exec, egress, receipt" "VERIFIED, network recorded"
 c "$URL/receipt-key.pem" | openssl pkey -pubin -noout 2>/dev/null || fail "public key"
 # The ECDSA key is in KMS (the local stand-in), the ML-DSA key in the Secret.
@@ -63,6 +63,6 @@ kubectl -n cubicle-system rollout restart deploy/cubicle-api >/dev/null
 kubectl -n cubicle-system rollout status deploy/cubicle-api --timeout=120s >/dev/null
 pf
 rc=$(c "$URL/sandboxes/$ID/receipt?format=text")
-echo "$rc" | grep -q "VERIFIED" && echo "$rc" | grep -q "hash chain OK" || fail "receipt after restart: $rc"
+echo "$rc" | has "VERIFIED" && echo "$rc" | has "hash chain OK" || fail "receipt after restart: $rc"
 ok "API restart" "audit log kept on the volume, chain verifies"
 echo "incluster-e2e: ok"

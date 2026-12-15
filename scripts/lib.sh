@@ -1,6 +1,9 @@
 # Shared helpers for smoke.sh and escape.sh. Source, don't run.
 SANDBOX_NS=cubicle-sandboxes
 IMAGE=${SANDBOX_IMAGE:-python:3.12-slim}
+# has PATTERN: grep -q on stdin, reading all of it first. "cmd | grep -q" under pipefail fails
+# when grep exits at the first match and cmd then gets SIGPIPE, even though the text matched.
+has() { local in; in=$(cat); grep -q "$@" <<<"$in"; }
 k() { kubectl -n "$SANDBOX_NS" "$@"; }
 now() { date +%s.%N; }
 

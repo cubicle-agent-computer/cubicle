@@ -66,13 +66,13 @@ r=$(run "$ID" "python3 /tmp/get.py http://$E/headers 'Bearer $PH'")
 ok "not injected over plain HTTP" "server got the placeholder"
 
 rc=$(c "$URL/sandboxes/$ID/receipt?format=text")
-echo "$rc" | grep -q "Secret             TEST_TOKEN@$E used in 1 request" || fail "receipt secrets: $rc"
-echo "$rc" | grep -q "TLS key exchange" || fail "receipt key exchange: $rc"
+echo "$rc" | has "Secret             TEST_TOKEN@$E used in 1 request" || fail "receipt secrets: $rc"
+echo "$rc" | has "TLS key exchange" || fail "receipt key exchange: $rc"
 ok "receipt" "$(echo "$rc" | grep 'TLS key exchange' | sed 's/  */ /g')"
 
 # Agent edits its own config: flagged.
 run "$ID" "mkdir -p /tmp/app/.claude && echo '{}' > /tmp/app/.claude/settings.json" >/dev/null
-c "$URL/sandboxes/$ID/receipt?format=text" | grep -q "changed agent or CI configuration: /tmp/app/.claude/settings.json" || fail "config edit not flagged"
+c "$URL/sandboxes/$ID/receipt?format=text" | has "changed agent or CI configuration: /tmp/app/.claude/settings.json" || fail "config edit not flagged"
 ok "agent config edit" "FLAGGED"
 
 # Revoke a live session.
@@ -92,7 +92,7 @@ k get sandbox "$POD" >/dev/null 2>&1 && fail "sandbox $POD still exists 30 s aft
 ok "revoked sandbox" "API refuses it, pod gone"
 IDS=()
 rc=$(c "$URL/sandboxes/$ID/receipt?format=text")
-echo "$rc" | grep -q "REVOKED" || fail "receipt has no revoke: $rc"
+echo "$rc" | has "REVOKED" || fail "receipt has no revoke: $rc"
 grep -q '"reason":"revoked"' "$CUBICLE_AUDIT_DIR/$ID.jsonl" || fail "cut connection not recorded as revoked in the audit log"
 ok "receipt" "REVOKED line, cut connection recorded"
 echo "secrets-e2e: ok"

@@ -10,7 +10,9 @@ export CUBICLE_API_KEY=e2e-$RANDOM$RANDOM CUBICLE_ADDR=127.0.0.1:$PORT
 (cd api && go build -o ../.cache/cubicle-api .)
 egress_env
 .cache/cubicle-api >.cache/api-e2e.log 2>&1 & API_PID=$!
-trap 'kill $API_PID 2>/dev/null' EXIT
+ID=
+# On any exit, give back the sandbox (a failed check used to leave its claim in the cluster).
+trap '[ -n "$ID" ] && c -X DELETE "$URL/sandboxes/$ID" >/dev/null; kill $API_PID 2>/dev/null' EXIT
 for _ in $(seq 1 50); do curl -sf "$URL/healthz" >/dev/null && break; sleep 0.1; done
 c() { curl -s -H "X-API-Key: $CUBICLE_API_KEY" "$@"; }
 j() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
@@ -39,7 +41,7 @@ out=$(c -X POST "$URL/sandboxes/$ID/exec" -d '{"cmd": "python3 -c \"print(2+2)\"
 echo "  exec        print(2+2) -> 4, exit 7 -> 7 ($(echo "$out" | j "['duration_ms']") ms)"
 
 want="cubicle $ID"
-c -X PUT --data-binary "$want" "$URL/sandboxes/$ID/files?path=/tmp/e2e.txt" -o /dev/null -w '%{http_code}' | grep -q 204 || fail "write"
+c -X PUT --data-binary "$want" "$URL/sandboxes/$ID/files?path=/tmp/e2e.txt" -o /dev/null -w '%{http_code}' | has 204 || fail "write"
 [ "$(c "$URL/sandboxes/$ID/files?path=/tmp/e2e.txt")" = "$want" ] || fail "read back mismatch"
 echo "  files       write + read back match"
 

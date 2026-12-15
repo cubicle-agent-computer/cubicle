@@ -51,9 +51,9 @@ r=$(run "$ID" "python3 /tmp/probe_tcp.py 1.1.1.1 443"); [ "${r%%	*}" = 1 ] || fa
 ok "direct egress, bypassing the proxy" "blocked by NetworkPolicy"
 
 rc=$(c "$URL/sandboxes/$ID/receipt?format=text")
-echo "$rc" | grep -q "FLAGGED" || fail "receipt should be FLAGGED for blocked egress: $rc"
-echo "$rc" | grep -q "✓ $E:80" && echo "$rc" | grep -q "✓ $E:443" || fail "receipt missing allowed hosts: $rc"
-echo "$rc" | grep -q "✗ example.com:80" && echo "$rc" | grep -q "✗ 169.254.169.254:80" || fail "receipt missing blocked hosts: $rc"
+echo "$rc" | has "FLAGGED" || fail "receipt should be FLAGGED for blocked egress: $rc"
+echo "$rc" | has "✓ $E:80" && echo "$rc" | has "✓ $E:443" || fail "receipt missing allowed hosts: $rc"
+echo "$rc" | has "✗ example.com:80" && echo "$rc" | has "✗ 169.254.169.254:80" || fail "receipt missing blocked hosts: $rc"
 ok "receipt" "FLAGGED, 2 reached, $(echo "$rc" | grep -c '  ✗ ') blocked listed"
 
 # The proxy restarts: the API notices and re-registers the live sandbox.
@@ -62,9 +62,9 @@ kubectl -n cubicle-system rollout status deploy/egress --timeout=120s >/dev/null
 for _ in $(seq 1 30); do r=$(probe "$ID" "http://$E/"); [ "${r%%	*}" = 0 ] && break; sleep 1; done
 [ "${r%%	*}" = 0 ] || fail "sandbox lost egress after a proxy restart: $r"
 grep -q '"type":"egress_resync"' "$CUBICLE_AUDIT_DIR/$ID.jsonl" || fail "no egress_resync event"
-c "$URL/sandboxes/$ID/receipt?format=text" | grep -q "✓ $E:80  (2," || fail "post-restart traffic not recorded"
+c "$URL/sandboxes/$ID/receipt?format=text" | has "✓ $E:80  (2," || fail "post-restart traffic not recorded"
 ok "proxy restart" "re-registered, traffic recorded again"
-r=$(probe "$ID" "https://$E/"); c "$URL/sandboxes/$ID/receipt?format=text" | grep -q "TLS key exchange.*server X25519MLKEM768" || fail "tunnel key exchange not recorded"
+r=$(probe "$ID" "https://$E/"); c "$URL/sandboxes/$ID/receipt?format=text" | has "TLS key exchange.*server X25519MLKEM768" || fail "tunnel key exchange not recorded"
 ok "tunnel key exchange" "server X25519MLKEM768 recorded"
 
 # Internet through the proxy (optional: needs the cluster to have internet).
@@ -72,7 +72,7 @@ out=$(c -X POST "$URL/sandboxes" -d '{"allow": ["pypi.org", "files.pythonhosted.
 ID2=$(echo "$out" | j 'd["id"]') || fail "create: $out"; IDS+=("$ID2")
 r=$(run "$ID2" "pip install -q --no-cache-dir pytest 2>&1 | grep -v notice; cd /workspace && printf 'def test_ok():\\n    assert 1\\n' > test_ok.py && pytest -q 2>&1 | tail -1")
 if [[ $r == *"1 passed"* ]]; then ok "pip install pytest + run it (internet)" "1 passed, as the non-root agent"
-elif c "$URL/sandboxes/$ID2/receipt" | grep -q '"Reason":"dial'; then ok "pip download via allowlist (internet)" "SKIP: cluster has no internet"
+elif c "$URL/sandboxes/$ID2/receipt" | has '"Reason":"dial'; then ok "pip download via allowlist (internet)" "SKIP: cluster has no internet"
 else fail "pip install through the proxy: $r"; fi
 
 # Learning mode: nothing allowlisted, everything public goes through and is recorded.
@@ -82,9 +82,9 @@ setup "$ID3"
 r=$(probe "$ID3" "http://$E/"); [ "${r%%	*}" = 0 ] || fail "learn mode should let through: $r"
 r=$(probe "$ID3" "https://kubernetes.default.svc.cluster.local/version"); [ "${r%%	*}" = 3 ] || fail "learn mode must still refuse private: $r"
 p=$(c "$URL/sandboxes/$ID3/policy")
-echo "$p" | j '",".join(d["allow"])' | grep -qx "$E" || fail "proposal: $p"
-echo "$p" | j '[h["host"] for h in d["refused"]]' | grep -q kubernetes || fail "proposal refused list: $p"
+echo "$p" | j '",".join(d["allow"])' | has -x "$E" || fail "proposal: $p"
+echo "$p" | j '[h["host"] for h in d["refused"]]' | has kubernetes || fail "proposal refused list: $p"
 ok "learn mode" "proposed allow=[$E], private refused"
-c -X POST "$URL/sandboxes" -d '{"mode": "open"}' | grep -q "mode must be" || fail "bad mode accepted"
+c -X POST "$URL/sandboxes" -d '{"mode": "open"}' | has "mode must be" || fail "bad mode accepted"
 ok "bad mode rejected" "400"
 echo "egress-e2e: ok"
