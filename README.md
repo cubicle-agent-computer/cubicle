@@ -202,6 +202,7 @@ A valid signature means the receipt you passed in wasn't changed after signing. 
 | `GET` | `/sandboxes/{id}/replay` | `claim=` | Replay (HTML) |
 | `GET` | `/sandboxes/{id}/policy` | — | Learning mode: proposed allowlist |
 | `GET` | `/receipt-key.pem` | — | receipt public-key bundle |
+| `POST` | `/reviews` | review instance only (`X-Review-Token`): `{subject, manifest_b64, files}` | signed receipt of the approved checks on that exact snapshot. See [ADR 006](docs/decisions/006-pr-verification.md) |
 
 A call whose events can't be written to the audit log returns `500` (a command may already have run). The next successful write records an `audit_gap`, and that sandbox's receipt is never VERIFIED. The same holds when the egress proxy drops connection events before the API reads them (it keeps 10,000 per sandbox) or restarts with events not yet read: the receipt lists them under `Incomplete`.
 
@@ -232,6 +233,8 @@ Run from `api/`:
 | `go run ./cmd/receipt verify -pub bundle.pem receipt.json` | Verify a signed receipt offline (both signatures required). |
 | `go run ./cmd/receipt sign -key k.pem -pq-key pq.pem log.jsonl` | Sign a log. `receipt pubkey` prints the public bundle. |
 | `go run ./cmd/accept ...` | Run an acceptance manifest from CI and verify the signature. |
+| `go run ./cmd/attest -git STORE -head SHA -repo-id ID -pr N -manifest POLICY -pub PINNED -o PROOF` | Ask a review instance to run the approved policy on one commit from your Git store; verify and save the proof. Exits `0` pass, `1` fail, `2` error, `3` invalid signature, `4` mismatch. |
+| `go run ./cmd/receipt verify -strict -git STORE -head SHA -repo-id ID -pr N -review-id ID -manifest POLICY -pub PINNED proof.json` | The strict review decision for a proof, on any machine with the pinned bundle and the Git objects. Same exit codes; `-format json` prints `{decision, reason, reviewed_head, review_id, checked_at}`. |
 | `go run ./cmd/policy logs/*.jsonl` | Propose an egress allowlist across Learning-mode runs. |
 | `go run ./cmd/compare [-pub key.pem] base cand` | Compare two runs of the same manifest. Exits `1` on any regression. |
 | `go run ./cmd/export log.jsonl` | Redacted diagnostic export: no commands, paths, hosts or output. |

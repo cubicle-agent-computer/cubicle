@@ -46,9 +46,10 @@ type Server struct {
 	// revoked holds sandboxes whose network is cut but whose kill isn't confirmed: only
 	// revoke (to retry) and destroy reach them.
 	revoked map[string]bool
-	signer  receipt.Keys // signs receipts (ECDSA P-384 + ML-DSA-65)
-	ship    *shipper     // copies audit batches and signed receipts to S3 (optional)
-	public  string       // base URL for Replay links in receipts (optional)
+	signer  receipt.Keys   // signs receipts (ECDSA P-384 + ML-DSA-65)
+	ship    *shipper       // copies audit batches and signed receipts to S3 (optional)
+	public  string         // base URL for Replay links in receipts (optional)
+	review  *reviewProfile // non-nil: this instance serves only POST /reviews (review.go)
 }
 
 func main() {
@@ -67,6 +68,10 @@ func main() {
 	rec, err := audit.NewRecorder(dir)
 	if err != nil {
 		log.Fatal(err)
+	}
+	review, err := reviewProfileFromEnv(os.Getenv, addr, key)
+	if err != nil {
+		log.Fatalf("review profile: %v", err)
 	}
 	var backend Backend = Kube{Namespace: "cubicle-sandboxes", Pool: "python-pool"}
 	if os.Getenv("CUBICLE_BACKEND") == "docker" {
@@ -96,7 +101,7 @@ func main() {
 	s := &Server{kube: backend, key: key, rec: rec,
 		pods: map[string]string{}, snap: map[string]map[string]FileInfo{}, smu: map[string]*sync.Mutex{},
 		ips: map[string]string{}, netCur: map[string]NetCursor{}, snapAt: map[string]time.Time{}, pols: map[string]EgressPolicy{},
-		revoked: map[string]bool{}, public: os.Getenv("CUBICLE_PUBLIC_URL"),
+		revoked: map[string]bool{}, public: os.Getenv("CUBICLE_PUBLIC_URL"), review: review,
 		egress: &Egress{URL: os.Getenv("CUBICLE_EGRESS_URL"), Token: os.Getenv("CUBICLE_EGRESS_TOKEN")}}
 	keyPath := os.Getenv("CUBICLE_RECEIPT_KEY")
 	if keyPath == "" {
@@ -137,12 +142,30 @@ func main() {
 	} else {
 		log.Printf("no egress proxy configured: sandboxes get no network")
 	}
+	if s.review != nil {
+		log.Printf("review profile: POST /reviews only, approved manifest sha256 %s", s.review.manifestSHA)
+	}
 	log.Printf("cubicle api listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, s.routes()))
 }
 
 func (s *Server) routes() http.Handler {
 	m := http.NewServeMux()
+	if s.review != nil {
+		// The review instance has no agent sessions: no create, exec, files or accept.
+		s.reviewRoutes(m)
+	} else {
+		s.sessionRoutes(m)
+	}
+	m.HandleFunc("GET /receipt-key.pem", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-pem-file")
+		w.Write(receipt.PublicPEM(s.signer.Public()))
+	})
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	return s.auth(m)
+}
+
+func (s *Server) sessionRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /sandboxes", s.create)
 	m.HandleFunc("POST /sandboxes/{id}/exec", s.exec)
 	m.HandleFunc("PUT /sandboxes/{id}/files", s.writeFile)
@@ -153,12 +176,6 @@ func (s *Server) routes() http.Handler {
 	m.HandleFunc("GET /sandboxes/{id}/policy", s.policy)
 	m.HandleFunc("GET /sandboxes/{id}/replay", s.replay)
 	m.HandleFunc("POST /sandboxes/{id}/accept", s.accept)
-	m.HandleFunc("GET /receipt-key.pem", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/x-pem-file")
-		w.Write(receipt.PublicPEM(s.signer.Public()))
-	})
-	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
-	return s.auth(m)
 }
 
 // auth is a stub: one shared key in a header. SSO comes later.
@@ -702,12 +719,60 @@ func (s *Server) replay(w http.ResponseWriter, r *http.Request) {
 // Manifest is the customer's acceptance manifest: the checks that decide the verdict,
 // run by Cubicle (not the agent) in Workdir against the final tree.
 type Manifest struct {
-	Version int    `json:"version"`
-	Workdir string `json:"workdir"`
-	Checks  []struct {
-		Name string `json:"name"`
-		Run  string `json:"run"`
-	} `json:"checks"`
+	Version int             `json:"version"`
+	Workdir string          `json:"workdir"`
+	Checks  []ManifestCheck `json:"checks"`
+}
+
+type ManifestCheck struct {
+	Name string `json:"name"`
+	Run  string `json:"run"`
+}
+
+// checkOpts says how runChecks runs a manifest.
+type checkOpts struct {
+	command  func(workdir, run string) string
+	perCheck time.Duration // 0: only the caller's deadline
+	// strict: a check that can't be run (transport error, the run's deadline) stops the run
+	// instead of counting as exit -1; a check over perCheck counts as exit 124.
+	strict bool
+}
+
+// runChecks runs the manifest's checks in order, as Cubicle, and records each one with the
+// file changes it made. On a record it can't keep, it returns the HTTP status and error.
+func (s *Server) runChecks(ctx context.Context, id, pod string, m Manifest, o checkOpts) ([]audit.CheckResult, int, error) {
+	var results []audit.CheckResult
+	for _, c := range m.Checks {
+		cmd := o.command(m.Workdir, c.Run)
+		cctx, cancel := ctx, context.CancelFunc(func() {})
+		if o.perCheck > 0 {
+			cctx, cancel = context.WithTimeout(ctx, o.perCheck)
+		}
+		t0 := time.Now().UTC()
+		res, err := s.kube.Exec(cctx, pod, cmd)
+		timedOut := ctx.Err() == nil && cctx.Err() == context.DeadlineExceeded
+		cancel()
+		code := res.ExitCode
+		switch {
+		case o.strict && timedOut:
+			code = 124
+		case o.strict && (err != nil || ctx.Err() != nil):
+			log.Printf("check %s/%q: %v (%v)", id, c.Name, err, ctx.Err())
+			return nil, http.StatusBadGateway, fmt.Errorf("check %q could not be run; the run is incomplete", c.Name)
+		case err != nil:
+			code = -1
+		}
+		evs, err := s.rec.Record(id, audit.Event{Type: "exec", Actor: "cubicle", Name: c.Name, Time: t0, Command: cmd,
+			ExitCode: &code, DurationMs: res.Millis, StdoutBytes: len(res.Stdout), StderrBytes: len(res.Stderr)})
+		if err != nil {
+			return nil, http.StatusInternalServerError, errAudit
+		}
+		if err := s.recordFileChanges(id, pod, evs[0].Seq); err != nil {
+			return nil, http.StatusBadGateway, errors.New("could not record file changes during acceptance")
+		}
+		results = append(results, audit.CheckResult{Name: c.Name, Command: c.Run, ExitCode: code})
+	}
+	return results, 0, nil
 }
 
 // checkCommand runs one acceptance check in workdir. Every command of the check depends
@@ -761,26 +826,10 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadGateway, errors.New("could not measure the work tree; no checks ran"))
 		return
 	}
-	var results []audit.CheckResult
-	for _, c := range m.Checks {
-		cmd := checkCommand(m.Workdir, c.Run)
-		t0 := time.Now().UTC()
-		res, err := s.kube.Exec(ctx, pod, cmd)
-		code := res.ExitCode
-		if err != nil {
-			code = -1
-		}
-		evs, err := s.rec.Record(id, audit.Event{Type: "exec", Actor: "cubicle", Name: c.Name, Time: t0, Command: cmd,
-			ExitCode: &code, DurationMs: res.Millis, StdoutBytes: len(res.Stdout), StderrBytes: len(res.Stderr)})
-		if err != nil {
-			fail(w, http.StatusInternalServerError, errAudit)
-			return
-		}
-		if err := s.recordFileChanges(id, pod, evs[0].Seq); err != nil {
-			fail(w, http.StatusBadGateway, errors.New("could not record file changes during acceptance"))
-			return
-		}
-		results = append(results, audit.CheckResult{Name: c.Name, Command: c.Run, ExitCode: code})
+	results, code, err := s.runChecks(ctx, id, pod, m, checkOpts{command: checkCommand})
+	if err != nil {
+		fail(w, code, err)
+		return
 	}
 	if err := s.recordNetwork(id); err != nil {
 		fail(w, http.StatusInternalServerError, errAudit)

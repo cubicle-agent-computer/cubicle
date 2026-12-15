@@ -2,7 +2,7 @@
 export DOCKER_HOST ?= unix:///var/run/docker.sock
 export KUBECONFIG := $(CURDIR)/.cache/kubeconfig
 
-.PHONY: up down api local local-e2e video-local clean video deploy chart-check aws-e2e tf-local incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e tf-check unit demo check
+.PHONY: up down api local local-e2e video-local clean video deploy chart-check aws-e2e tf-local incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e review-e2e tf-check unit demo check
 up:
 	infra/local/up.sh
 api:
@@ -11,6 +11,8 @@ local: # the API on Docker alone: no Kubernetes
 	scripts/run-local.sh
 local-e2e: # local mode end to end (Docker only)
 	scripts/local-e2e.sh
+review-e2e: # the review instance, attest and verify -strict end to end (Docker only)
+	scripts/review-e2e.sh
 video:
 	@test -f $(KUBECONFIG) || $(MAKE) up
 	scripts/video/record.sh
@@ -74,5 +76,5 @@ unit:
 	cd aws && go vet ./... && go test ./...
 	cd mcp && go vet ./... && go test ./...
 	cd sdk/python && python3 -m unittest discover -s tests -q
-check: unit local-e2e tf-check chart-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e incluster-e2e aws-e2e tf-local
+check: unit local-e2e review-e2e tf-check chart-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e incluster-e2e aws-e2e tf-local
 	@$(MAKE) --no-print-directory clean  # passed: drop the logs (they are kept when something fails)
