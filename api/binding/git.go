@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -113,21 +114,17 @@ func ExportGit(ctx context.Context, gitDir, head string, lim Limits) (Snapshot, 
 		if seen[path] {
 			return Snapshot{}, unsupported(path, "listed twice", "")
 		}
-		if other, ok := folded[strings.ToLower(path)]; ok {
+		if other, ok := folded[foldPath(path)]; ok {
 			return Snapshot{}, unsupported(path, fmt.Sprintf("differs from %q only in case", other), "rename one of them")
 		}
-		seen[path], folded[strings.ToLower(path)] = true, path
+		seen[path], folded[foldPath(path)] = true, path
 		if len(blobs) == lim.MaxFiles {
 			return Snapshot{}, unsupported("", fmt.Sprintf("more than %d files", lim.MaxFiles), "review a smaller repository")
 		}
 		blobs = append(blobs, blob{path, oid})
 	}
-	for p := range seen {
-		for i := strings.IndexByte(p, '/'); i >= 0; i = next(p, i) {
-			if seen[p[:i]] {
-				return Snapshot{}, unsupported(p, fmt.Sprintf("%q is both a file and a directory", p[:i]), "")
-			}
-		}
+	if p, why := dirCollision(seen, folded); why != "" {
+		return Snapshot{}, unsupported(p, why, "")
 	}
 	// Sizes first, so an oversize repository stops before any content is read.
 	sizes := make([]int64, len(blobs))
@@ -168,6 +165,42 @@ func ExportGit(ctx context.Context, gitDir, head string, lim Limits) (Snapshot, 
 		return Snapshot{}, err
 	}
 	return snap, nil
+}
+
+// foldPath is the key two paths share when a case-insensitive file system would treat
+// them as one: each rune becomes the smallest rune of its Unicode simple case-folding orbit,
+// the equivalence strings.EqualFold uses (so "Σ", "σ" and "ς" share a key). Only keys are
+// folded; paths keep their bytes for hashing.
+func foldPath(p string) string {
+	var b strings.Builder
+	b.Grow(len(p))
+	for _, r := range p {
+		m := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			m = min(m, f)
+		}
+		b.WriteRune(m)
+	}
+	return b.String()
+}
+
+// dirCollision finds a file whose path, case-folded, is also a directory of another file
+// ("Docs" beside "docs/index.txt"), which no file system can hold. folded maps foldPath of
+// each file to its path. It returns the offending path and the reason, or "".
+func dirCollision(seen map[string]bool, folded map[string]string) (string, string) {
+	for p := range seen {
+		for i := strings.IndexByte(p, '/'); i >= 0; i = next(p, i) {
+			other, ok := folded[foldPath(p[:i])]
+			switch {
+			case !ok:
+			case other == p[:i]:
+				return p, fmt.Sprintf("%q is both a file and a directory", other)
+			default:
+				return p, fmt.Sprintf("file %q and directory %q differ only in case", other, p[:i])
+			}
+		}
+	}
+	return "", ""
 }
 
 func next(p string, i int) int {
