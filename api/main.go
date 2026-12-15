@@ -352,7 +352,7 @@ func (s *Server) exec(w http.ResponseWriter, r *http.Request) {
 	}
 	// A failed snapshot or proxy read is in the record (or keeps receipts unverified); the
 	// command's result still goes back.
-	if err := s.recordFileChanges(id, pod, evs[0].Seq); err != nil && !errors.Is(err, errSnapshot) {
+	if err := s.recordFileChanges(context.Background(), id, pod, evs[0].Seq); err != nil && !errors.Is(err, errSnapshot) {
 		fail(w, http.StatusInternalServerError, errAudit)
 		return
 	}
@@ -373,7 +373,7 @@ func (s *Server) writeFile(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusBadGateway, map[string]any{"error": "write failed", "stderr": res.Stderr})
 		return
 	}
-	if err := s.recordFileChanges(r.PathValue("id"), pod, 0); err != nil && !errors.Is(err, errSnapshot) {
+	if err := s.recordFileChanges(context.Background(), r.PathValue("id"), pod, 0); err != nil && !errors.Is(err, errSnapshot) {
 		fail(w, http.StatusInternalServerError, errAudit)
 		return
 	}
@@ -470,7 +470,7 @@ var errSnapshot = errors.New("file snapshot failed")
 // file event per change. Event time is the file's own mtime, so receipts can order edits
 // against checks exactly when they ran as separate commands. The new snapshot replaces the
 // old one only once its events are in the log.
-func (s *Server) recordFileChanges(id, pod string, execSeq int) error {
+func (s *Server) recordFileChanges(ctx context.Context, id, pod string, execSeq int) error {
 	s.mu.Lock()
 	m := s.smu[id]
 	s.mu.Unlock()
@@ -480,7 +480,7 @@ func (s *Server) recordFileChanges(id, pod string, execSeq int) error {
 	m.Lock()
 	defer m.Unlock()
 	taken := time.Now().UTC()
-	cur, err := s.kube.Snapshot(context.Background(), pod)
+	cur, err := s.kube.Snapshot(ctx, pod)
 	if errors.Is(err, errTruncated) {
 		// Changes can't be tracked past the limit. Say so in the record; keep the last snapshot.
 		_, rerr := s.rec.Record(id, audit.Event{Type: "incomplete", Reason: err.Error()})
@@ -820,7 +820,7 @@ func (s *Server) runChecks(ctx context.Context, id, pod string, m Manifest, o ch
 		if err != nil {
 			return nil, http.StatusInternalServerError, errAudit
 		}
-		if err := s.recordFileChanges(id, pod, evs[0].Seq); err != nil {
+		if err := s.recordFileChanges(ctx, id, pod, evs[0].Seq); err != nil {
 			return nil, http.StatusBadGateway, errors.New("could not record file changes during acceptance")
 		}
 		results = append(results, audit.CheckResult{Name: c.Name, Command: c.Run, ExitCode: code})
@@ -864,7 +864,7 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
 	defer cancel()
 	// Anything the agent left unrecorded must be in the log before the checks run.
-	if err := s.recordFileChanges(id, pod, 0); err != nil {
+	if err := s.recordFileChanges(ctx, id, pod, 0); err != nil {
 		fail(w, http.StatusBadGateway, errors.New("could not record the sandbox's files before acceptance; no checks ran"))
 		return
 	}

@@ -61,10 +61,10 @@ func CheckFiles(files []File, lim Limits) error {
 		if i > 0 && files[i-1].Path >= f.Path {
 			return fmt.Errorf("files must be in ascending path-byte order without duplicates (%q after %q)", f.Path, files[i-1].Path)
 		}
-		if other, ok := folded[strings.ToLower(f.Path)]; ok {
+		if other, ok := folded[foldPath(f.Path)]; ok {
 			return unsupported(f.Path, fmt.Sprintf("differs from %q only in case", other), "rename one of them")
 		}
-		seen[f.Path], folded[strings.ToLower(f.Path)] = true, f.Path
+		seen[f.Path], folded[foldPath(f.Path)] = true, f.Path
 		n := int64(len(f.Data))
 		if n > lim.MaxFileBytes {
 			return unsupported(f.Path, fmt.Sprintf("%d bytes, over the %d-byte file limit", n, lim.MaxFileBytes), "")
@@ -76,12 +76,8 @@ func CheckFiles(files []File, lim Limits) error {
 			return unsupported(f.Path, "Git LFS pointer: the content is not in Git", "")
 		}
 	}
-	for p := range seen {
-		for i := strings.IndexByte(p, '/'); i >= 0; i = next(p, i) {
-			if seen[p[:i]] {
-				return unsupported(p, fmt.Sprintf("%q is both a file and a directory", p[:i]), "")
-			}
-		}
+	if p, why := dirCollision(seen, folded); why != "" {
+		return unsupported(p, why, "")
 	}
 	return nil
 }
