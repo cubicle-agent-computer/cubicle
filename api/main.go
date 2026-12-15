@@ -423,7 +423,8 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 var errAudit = errors.New("the audit log could not be written; this sandbox's record is incomplete")
 
 // errSnapshot means the guest's file list couldn't be read. The last good snapshot is
-// kept, so the changes are found by the next snapshot that works.
+// kept, so the changes are found by the next snapshot that works, but not when they were
+// made: the record says it is incomplete, and no receipt from it is VERIFIED.
 var errSnapshot = errors.New("file snapshot failed")
 
 // recordFileChanges diffs the guest filesystem against the last snapshot and records one
@@ -448,6 +449,13 @@ func (s *Server) recordFileChanges(id, pod string, execSeq int) error {
 	}
 	if err != nil {
 		log.Printf("snapshot %s: %v", id, err)
+		why := "the file list could not be read after the last change"
+		if execSeq > 0 {
+			why = fmt.Sprintf("the file list could not be read after event %d", execSeq)
+		}
+		if _, rerr := s.rec.Record(id, audit.Event{Type: "incomplete", Reason: why + ": later file changes cannot be ordered against checks"}); rerr != nil {
+			return rerr
+		}
 		return fmt.Errorf("%w: %v", errSnapshot, err)
 	}
 	s.mu.Lock()
@@ -631,15 +639,24 @@ func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, learn.Propose(evs))
 }
 
+// build makes the receipt from the log as it is now. Evidence known to be missing but not
+// in the log yet (writes that failed) is added to this receipt only, never written: it is
+// never VERIFIED, and a later receipt is once the evidence is in. The returned events
+// include that note, after the log's own.
 func (s *Server) build(id, claim string) (receipt.Receipt, []audit.Event, error) {
 	if err := s.recordNetwork(id); err != nil {
 		return receipt.Receipt{}, nil, errAudit
 	}
-	evs, err := audit.Read(s.rec.Path(id))
+	evs, pending, err := s.rec.ReadPending(id)
 	if err != nil {
 		return receipt.Receipt{}, nil, err
 	}
+	n := len(evs)
+	if pending > 0 {
+		evs = append(evs, audit.Event{Type: audit.GapType, Size: int64(pending)})
+	}
 	rc := receipt.Build(evs, claim)
+	rc.Events = n
 	if s.public != "" {
 		rc.ReplayURL = s.public + "/sandboxes/" + id + "/replay"
 	}
@@ -715,7 +732,17 @@ func checkCommand(workdir, run string) string {
 
 var hex64RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-const treeDigest = `cd "$1" && find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -path '*/.pytest_cache/*' -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1`
+// treeDigest prints the digest of the files under $1. A pipeline's status is its last
+// command's, so each stage reports its own failure on fd 3 and any report fails the whole
+// measurement: a listing or read that failed must not hash as a smaller (or empty) tree.
+// The digest is the same as the plain pipeline's when every stage succeeds.
+const treeDigest = `cd "$1" || exit 1
+out=$( { { find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -path '*/.pytest_cache/*' -print0 || echo "listing failed" >&3; } |
+	{ LC_ALL=C sort -z || echo "sorting failed" >&3; } |
+	{ xargs -0 -r sha256sum || echo "reading files failed" >&3; } |
+	{ sha256sum || echo "digest failed" >&3; }; } 3>&1 ) || exit 1
+case $out in *failed*) printf '%s\n' "$out" >&2; exit 1 ;; esac
+printf '%s\n' "${out%% *}"`
 
 func (s *Server) accept(w http.ResponseWriter, r *http.Request) {
 	pod, ok := s.pod(w, r)
