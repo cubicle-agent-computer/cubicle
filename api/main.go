@@ -350,11 +350,13 @@ func (s *Server) exec(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, errAudit)
 		return
 	}
+	// A failed snapshot or proxy read is in the record (or keeps receipts unverified); the
+	// command's result still goes back.
 	if err := s.recordFileChanges(id, pod, evs[0].Seq); err != nil && !errors.Is(err, errSnapshot) {
 		fail(w, http.StatusInternalServerError, errAudit)
 		return
 	}
-	if err := s.recordNetwork(id); err != nil {
+	if err := s.recordNetwork(id); err != nil && !errors.Is(err, errNetUnread) {
 		fail(w, http.StatusInternalServerError, errAudit)
 		return
 	}
@@ -397,9 +399,10 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	// Network events must reach the log before the sandbox goes: if they can't, keep it so
-	// destroy can be retried.
-	if err := s.recordNetwork(id); err != nil {
+	// Network events must reach the log before the sandbox goes: if they can't be written,
+	// keep it so destroy can be retried.
+	netErr := s.recordNetwork(id)
+	if netErr != nil && !errors.Is(netErr, errNetUnread) {
 		fail(w, http.StatusInternalServerError, errAudit)
 		return
 	}
@@ -411,7 +414,8 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadGateway, err)
 			return
 		}
-		if err := s.recordNetwork(id); err != nil { // connections the revoke just closed
+		netErr = s.recordNetwork(id) // connections the revoke just closed
+		if netErr != nil && !errors.Is(netErr, errNetUnread) {
 			fail(w, http.StatusInternalServerError, errAudit)
 			return
 		}
@@ -420,7 +424,21 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
+	s.close(id)
+	if _, err := s.rec.Record(id, closing(netErr, audit.Event{Type: "session_end"})...); err != nil {
+		fail(w, http.StatusInternalServerError, fmt.Errorf("sandbox destroyed, but %w", errAudit))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// close ends the session's live state. It holds the network lock, so no proxy read is in
+// flight: from here on the session's network record is final.
+func (s *Server) close(id string) {
+	s.nmu.Lock()
+	defer s.nmu.Unlock()
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.pods, id)
 	delete(s.snap, id)
 	delete(s.smu, id)
@@ -428,19 +446,24 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 	delete(s.snapAt, id)
 	delete(s.pols, id)
 	delete(s.revoked, id)
-	s.mu.Unlock()
-	if _, err := s.rec.Record(id, audit.Event{Type: "session_end"}); err != nil {
-		fail(w, http.StatusInternalServerError, fmt.Errorf("sandbox destroyed, but %w", errAudit))
-		return
+	delete(s.netCur, id)
+}
+
+// closing is the last record of a session: ev, after a note that network events were lost
+// if the final drain could not read the proxy (it is never read again).
+func closing(netErr error, ev audit.Event) []audit.Event {
+	if errors.Is(netErr, errNetUnread) {
+		return []audit.Event{{Type: "incomplete", Reason: "the egress proxy could not be read when the session closed; connection events after the last successful read are missing"}, ev}
 	}
-	w.WriteHeader(http.StatusNoContent)
+	return []audit.Event{ev}
 }
 
 // errAudit is what callers see when the audit log can't be written. The detail is logged.
 var errAudit = errors.New("the audit log could not be written; this sandbox's record is incomplete")
 
 // errSnapshot means the guest's file list couldn't be read. The last good snapshot is
-// kept, so the changes are found by the next snapshot that works.
+// kept, so the changes are found by the next snapshot that works, but not when they were
+// made: the record says it is incomplete, and no receipt from it is VERIFIED.
 var errSnapshot = errors.New("file snapshot failed")
 
 // recordFileChanges diffs the guest filesystem against the last snapshot and records one
@@ -465,6 +488,13 @@ func (s *Server) recordFileChanges(id, pod string, execSeq int) error {
 	}
 	if err != nil {
 		log.Printf("snapshot %s: %v", id, err)
+		why := "the file list could not be read after the last change"
+		if execSeq > 0 {
+			why = fmt.Sprintf("the file list could not be read after event %d", execSeq)
+		}
+		if _, rerr := s.rec.Record(id, audit.Event{Type: "incomplete", Reason: why + ": later file changes cannot be ordered against checks"}); rerr != nil {
+			return rerr
+		}
 		return fmt.Errorf("%w: %v", errSnapshot, err)
 	}
 	s.mu.Lock()
@@ -550,16 +580,8 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 			"network_cut_ms": netMs, "connections_closed": closed})
 		return
 	}
-	s.mu.Lock()
-	delete(s.pods, id)
-	delete(s.snap, id)
-	delete(s.smu, id)
-	delete(s.ips, id)
-	delete(s.snapAt, id)
-	delete(s.pols, id)
-	delete(s.revoked, id)
-	s.mu.Unlock()
-	if _, err := s.rec.Record(id, ev); err != nil || netErr != nil {
+	s.close(id)
+	if _, err := s.rec.Record(id, closing(netErr, ev)...); err != nil || (netErr != nil && !errors.Is(netErr, errNetUnread)) {
 		fail(w, http.StatusInternalServerError, fmt.Errorf("sandbox revoked and killed, but %w", errAudit))
 		return
 	}
@@ -592,6 +614,12 @@ func (s *Server) watchEgress(every time.Duration) {
 		s.mu.Unlock()
 		s.nmu.Lock()
 		for _, r := range regs {
+			s.mu.Lock()
+			_, open := s.smu[r.id]
+			s.mu.Unlock()
+			if !open { // closed since the list was taken: its record is final
+				continue
+			}
 			err := s.egress.Register(context.Background(), r.ip, r.p)
 			if c := s.netCur[r.id]; c.Boot == "" {
 				// A proxy that doesn't name its run: the new one numbers events from 1.
@@ -609,19 +637,30 @@ func (s *Server) watchEgress(every time.Duration) {
 	}
 }
 
+// errNetUnread means the proxy's events could not be read. The cursor stays where it was,
+// so the next read that works catches up without repeats; until then no receipt is VERIFIED.
+var errNetUnread = errors.New("egress proxy events could not be read")
+
 // recordNetwork pulls the sandbox's new connection events from the proxy into its audit log.
-// The cursor moves only once the events are written. It returns audit write errors; a
-// proxy that can't be reached is logged (gap detection is separate).
+// The cursor moves only once the events are written. It returns audit write errors, or
+// errNetUnread when the proxy can't be read. Only open sessions are read: a closed session's
+// network record is final at its last drain, whatever the proxy says later.
 func (s *Server) recordNetwork(id string) error {
 	if !s.egress.Enabled() {
 		return nil
 	}
 	s.nmu.Lock()
 	defer s.nmu.Unlock()
+	s.mu.Lock()
+	_, open := s.smu[id]
+	s.mu.Unlock()
+	if !open {
+		return nil
+	}
 	evs, cur, gaps, err := s.egress.Events(context.Background(), id, s.netCur[id])
 	if err != nil {
 		log.Printf("egress events %s: %v", id, err)
-		return nil
+		return fmt.Errorf("%w: %v", errNetUnread, err)
 	}
 	// A gap goes in the same write as the events after it: the receipt is then incomplete.
 	for i := len(gaps) - 1; i >= 0; i-- {
@@ -648,15 +687,29 @@ func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, learn.Propose(evs))
 }
 
+// build makes the receipt from the log as it is now. Evidence known to be missing but not
+// in the log yet (writes that failed, proxy events that could not be read) is added to this
+// receipt only, never written: it is never VERIFIED, and a later receipt is once the evidence
+// is in. The returned events include those notes, after the log's own.
 func (s *Server) build(id, claim string) (receipt.Receipt, []audit.Event, error) {
-	if err := s.recordNetwork(id); err != nil {
+	netErr := s.recordNetwork(id)
+	if netErr != nil && !errors.Is(netErr, errNetUnread) {
 		return receipt.Receipt{}, nil, errAudit
 	}
-	evs, err := audit.Read(s.rec.Path(id))
+
+	evs, pending, err := s.rec.ReadPending(id)
 	if err != nil {
 		return receipt.Receipt{}, nil, err
 	}
+	n := len(evs)
+	if pending > 0 {
+		evs = append(evs, audit.Event{Type: audit.GapType, Size: int64(pending)})
+	}
+	if netErr != nil {
+		evs = append(evs, audit.Event{Type: "incomplete", Reason: "the egress proxy's connection events could not be read; none since the last successful read are recorded yet"})
+	}
 	rc := receipt.Build(evs, claim)
+	rc.Events = n
 	if s.public != "" {
 		rc.ReplayURL = s.public + "/sandboxes/" + id + "/replay"
 	}
@@ -783,7 +836,17 @@ func checkCommand(workdir, run string) string {
 
 var hex64RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-const treeDigest = `cd "$1" && find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -path '*/.pytest_cache/*' -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1`
+// treeDigest prints the digest of the files under $1. A pipeline's status is its last
+// command's, so each stage reports its own failure on fd 3 and any report fails the whole
+// measurement: a listing or read that failed must not hash as a smaller (or empty) tree.
+// The digest is the same as the plain pipeline's when every stage succeeds.
+const treeDigest = `cd "$1" || exit 1
+out=$( { { find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -path '*/.pytest_cache/*' -print0 || echo "listing failed" >&3; } |
+	{ LC_ALL=C sort -z || echo "sorting failed" >&3; } |
+	{ xargs -0 -r sha256sum || echo "reading files failed" >&3; } |
+	{ sha256sum || echo "digest failed" >&3; }; } 3>&1 ) || exit 1
+case $out in *failed*) printf '%s\n' "$out" >&2; exit 1 ;; esac
+printf '%s\n' "${out%% *}"`
 
 func (s *Server) accept(w http.ResponseWriter, r *http.Request) {
 	pod, ok := s.pod(w, r)
@@ -831,7 +894,7 @@ func (s *Server) accept(w http.ResponseWriter, r *http.Request) {
 		fail(w, code, err)
 		return
 	}
-	if err := s.recordNetwork(id); err != nil {
+	if err := s.recordNetwork(id); err != nil && !errors.Is(err, errNetUnread) { // unread: the receipt below says so
 		fail(w, http.StatusInternalServerError, errAudit)
 		return
 	}
