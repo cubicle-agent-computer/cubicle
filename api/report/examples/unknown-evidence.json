@@ -1,0 +1,49 @@
+{
+  "schema": "cubicle.review-report/v1",
+  "example": true,
+  "as_of": "2026-12-20T10:05:00Z",
+  "signature": "valid",
+  "revision": "same",
+  "checks": "unknown",
+  "decision": "MISMATCH",
+  "reason": "EVIDENCE_INCOMPLETE",
+  "next_action": "Request a new review of `bbbbbbbbbbbb`.",
+  "means": "This proof is authentic but incomplete: it names no reviewed commit, or results are missing or unmeasured.",
+  "measured": "Both signatures verified against the pinned keys.",
+  "unknown": "Whether the approved checks pass on `bbbbbbbbbbbb`.",
+  "exit": 4,
+  "identity": {
+    "repo_id": "123456",
+    "pr": "7",
+    "expected_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "reviewed_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "review_id": "dddddddddddddddddddddddddddddddd",
+    "policy_sha256": "d908e27b823412985a97c105a3b6c5be4887272858e76003f41a99c346493eec",
+    "reviewed_at": "2026-12-20T10:00:02Z",
+    "checked_at": "2026-12-20T10:05:00Z"
+  },
+  "check_list": [
+    {
+      "name": "visible",
+      "command": "python3 -B -m unittest -q test_pages",
+      "result": "passed",
+      "exit_code": 0,
+      "actor": "Cubicle review instance",
+      "duration": "unavailable"
+    },
+    {
+      "name": "empty",
+      "command": "python3 -B -c 'from pages import next_token; assert next_token([]) is None'",
+      "result": "passed",
+      "exit_code": 0,
+      "actor": "Cubicle review instance",
+      "duration": "unavailable"
+    }
+  ],
+  "evidence": {
+    "sandbox": "rev-1",
+    "verdict": "UNVERIFIED",
+    "tree_before": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "tree_after": "unavailable"
+  }
+}

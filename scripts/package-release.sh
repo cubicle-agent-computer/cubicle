@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the release tarballs into dist/: cubicle_<os>_<arch>.tar.gz plus checksums.txt.
 # Each holds cubicle, cubicle-local, cubicle-api, cubicle-mcp, the review and receipt tools
-# (cubicle-attest, cubicle-receipt, cubicle-compare, cubicle-replay, cubicle-mutate) and LICENSE.
+# (cubicle-attest, cubicle-receipt, cubicle-compare, cubicle-replay, cubicle-mutate, cubicle-report) and LICENSE.
 #   scripts/package-release.sh v0.20.0 [os/arch ...]      (DIST=dir to write elsewhere than dist/)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,7 +15,7 @@ for t in $TARGETS; do
   for m in api mcp; do
     (cd $m && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags=-s -o "$d/cubicle-$m" .)
   done
-  for c in attest receipt compare replay mutate; do
+  for c in attest receipt compare replay mutate report; do
     (cd api && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags=-s -o "$d/cubicle-$c" "./cmd/$c")
   done
   sed "s/^VERSION=dev /VERSION=$V /" scripts/run-local.sh > "$d/cubicle-local"

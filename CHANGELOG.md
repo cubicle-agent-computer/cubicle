@@ -2,6 +2,33 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.31.0 (19 Dec 2026)
+- **`cubicle report`: the offline review report (P6, Spec H).** It takes the same inputs as `verify -strict`, and its decision, reason and exit code are `EvaluateStrict`'s, so the page can't show a better outcome. The output is one HTML page, or `-format json` (schema `cubicle.review-report/v1`).
+  - **Layout:** result and next step first. Then signature, revision and checks, each in its own words; heads, review ID and policy fingerprint; and checks with who ran them. Durations show as unavailable.
+  - **Proof details:** details from the proof appear only after both signatures verify. A forged proof shows nothing of its own.
+  - **Page safety:** no scripts, a restrictive Content-Security-Policy, created `0600`, and an existing file is kept unless `-replace` is given.
+- **Comparison and replay.**
+  - `-baseline` sets the proof beside an earlier one for the same pull request and policy, through `api/compare`. It reports "Fixed" only when the current decision is PASS and every approved check ran on both. A dropped check counts as worse.
+  - `-current-head` marks a moved pull request SUPERSEDED.
+  - `-replay` links the review instance's audit log only if its hash chain is intact and it is for the proof's sandbox. It is labelled as a separate local log.
+- **Public example.** `cubicle report -public-demo` writes a synthetic page from examples built into the binary.
+  - The examples are the five Day 22 states (pass, failed check, incomplete evidence, old revision, invalid signature), exactly as `Build` produces them.
+  - They pass through an allowlist: decisions and reasons, approved wording, counts and generic check labels.
+  - It accepts no proof or evidence flag.
+- **The 90-second demo.**
+  - `scripts/review-demo.sh` runs revisions A, B and C through a real review instance. It writes private reports and stages `site/`, which holds the public example and a landing page (`docs/site/index.html`).
+  - It fails if any commit, review ID, key, path or fixture name from the run reaches `site/`.
+  - `make review-demo` runs it twice from fresh directories against the saved transcript `docs/review-demo.txt`, and is part of `make check`.
+- `cubicle report` is in the release packages, the `cubicle` command and `install-e2e`. `reviewcheck.Report.Explain` exposes the summary's wording for reuse.
+- **Check:**
+  - `go test ./report ./cmd/report`: the five states and their JSON examples; an invalid proof contributing nothing; superseded, unbound and unusable inputs; the comparison cases, including a dropped check and forged, other-key, other-policy and other-PR baselines.
+  - Escaping of hostile check names and commands; no network in any page.
+  - Sentinel filling of every string field through reflection for the public projection.
+  - The CLI's file rules: 0600, kept unless `-replace`, never through a link.
+  - The `-public-demo` boundary.
+  - In a browser at 375 px and desktop width: one column, no horizontal overflow, no requests, keyboard order as read.
+  - 16 mutations of the report, the projection and the CLI: 14 make a test fail. The other two remove repeated guards (a second signature check, and a head comparison over the same verified data) and behave the same as the original.
+
 ## v0.30.0 (19 Dec 2026)
 - **Agent loops on Claude Code (`agents/loop.py`).** Each agent is a `claude -p` session that works in a Cubicle sandbox through the Cubicle MCP tools only, with Claude Code's own tools turned off. Feedback goes back into the same session with `--resume`.
   - `solo`: one coder session.

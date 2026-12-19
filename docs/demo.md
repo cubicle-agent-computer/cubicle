@@ -81,6 +81,39 @@ Stop the server (`kill %1`), check that no `rev-` container is left (`docker ps 
 
 **Limits.** Docker backend only, one review at a time, 90 s per check and 10 min in all, sandbox with no network. Without gVisor the review sandbox shares the host kernel: run only operator-controlled code until gVisor or microVM isolation is in place.
 
+## Review report
+
+`cubicle report` takes the same inputs as `cubicle verify -strict` plus `-out`, makes the same decision and exits with the same code. It writes one offline HTML page (or `-format json`, schema `cubicle.review-report/v1`) for the reviewer:
+
+- **Result first.** The decision, its reason and the next step come first. Below them are the signature, the revision and the checks, each in its own words.
+- **Revision.** The requested, proof's and current heads, the review ID and the policy fingerprint. Long IDs are shortened and expand on demand.
+- **Checks.** Each approved check, its result and who ran it. Durations show as unavailable, because check results don't record them.
+- **Optional parts.**
+  - `-baseline EARLIER_PROOF` compares the proof with an earlier one for the same pull request and policy. It says "Fixed" only when the decision is PASS and every approved check ran on both.
+  - `-current-head SHA` marks the result SUPERSEDED if the pull request has moved.
+  - `-replay AUDIT_LOG` links a replay of the review instance's log, but only if the log's hash chain is intact and it is for the proof's sandbox. The replay is labelled as a separate local log.
+- **What a proof can't show.** A proof whose signatures don't verify contributes nothing to the page.
+
+The page has no scripts and makes no network requests. It is created `0600`, and an existing file is kept unless you pass `-replace`.
+
+```bash
+cubicle report -git "$STORE" -head "$HEAD" -repo-id "$REPO_ID" -pr "$PR" -review-id "$REVIEW_ID" \
+  -manifest "$POLICY" -pub "$PINNED" -baseline earlier.json -out review.html proof.json
+```
+
+**Public example.** `cubicle report -public-demo -out demo.html` writes the synthetic example page. It reads only the examples built into the binary, so there's no way to point it at a real proof. It also shows no names, commits or commands, only decisions, approved wording and counts.
+
+## The 90-second demo
+
+`scripts/review-demo.sh NEW_DIR` runs the whole story on Docker in about 10 seconds. The author is scripted.
+
+1. **Revision A.** The author's visible test passes, but the reviewer's empty-page check fails: FAIL.
+2. **Revision B.** The fix passes. Its report shows `empty` recovered since A.
+3. **Revision C.** The head moves to a README-only commit. B's proof is stale for C (MISMATCH HEAD_MISMATCH), but it still verifies for B, with no sandbox running.
+4. **Public page.** `site/` gets the synthetic report and a landing page ([docs/site/index.html](site/index.html)), and the script fails if anything from the run reaches it.
+
+`make review-demo` runs the demo twice from fresh directories, and both transcripts must equal [review-demo.txt](review-demo.txt). The commit dates are fixed, so only keys, review IDs and signatures differ between runs. Publishing `site/` is a separate decision.
+
 ## Mutation proof
 
 "Tests pass" doesn't tell you whether the tests test the change. `cubicle mutate` plants one small bug at a time in exactly the Python lines a change added or modified: a flipped comparison, an off-by-one constant, a negated condition, a dropped guard, `return None`. It runs the approved checks on a fresh copy of the commit for each one, in a sandbox with no network, a read-only root and an unprivileged user. Then it signs the result with the review keys. Every bug the checks miss is shown as the exact line they would accept, which tells you the test to write. If one of those lines is the code from **before** the change, the checks pass with the change undone: they don't test it at all.

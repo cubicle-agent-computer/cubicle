@@ -173,6 +173,14 @@ func (rp Report) state() state {
 		"Run it again. If it repeats, read the job log."}
 }
 
+// Explain returns what the state means, what was measured, what stays unknown and what to do
+// next, exactly as the summary prints them (inline code in backticks). Validate first: the
+// text quotes the expected head.
+func (rp Report) Explain() (means, measured, unknown, next string) {
+	st := rp.state()
+	return st.means, st.measured, st.unknown, st.next
+}
+
 // code renders text as inline code: one line, no backticks, at most 64 characters.
 func code(s string) string {
 	s = strings.Map(func(r rune) rune {

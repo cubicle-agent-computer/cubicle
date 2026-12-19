@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Cubicle: did the approved checks pass on the commit you are reviewing?</title>
+<style>
+:root{--bg:#fff;--fg:#16161a;--muted:#5d5d6b;--line:#dcdce3;--soft:#f4f4f7;--pass:#0b7a3e;--warn:#8a5300;--fail:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#121216;--fg:#ececf1;--muted:#a3a3b3;--line:#33333d;--soft:#1c1c22;--pass:#3ddc84;--warn:#ffb020;--fail:#ff6b63}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:46rem;margin:0 auto;padding:1.25rem}
+h1{font-size:1.9rem;line-height:1.2;margin:1rem 0 .5rem}
+h2{font-size:1.2rem;margin:2rem 0 .5rem}
+.lead{font-size:1.15rem;color:var(--muted)}
+.example{border:2px solid var(--line);border-radius:.5rem;background:var(--soft);padding:1rem}
+.example p{margin:.3rem 0}
+.fail{color:var(--fail);font-weight:700}.pass{color:var(--pass);font-weight:700}.warn{color:var(--warn);font-weight:700}
+ol li{margin:.4rem 0}
+code{font:.9em ui-monospace,SFMono-Regular,Menlo,monospace}
+a{color:inherit}
+footer{margin-top:2.5rem;color:var(--muted);font-size:.9rem;border-top:1px solid var(--line);padding-top:.75rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Did the approved checks pass on the commit you are reviewing?</h1>
+<p class="lead">An agent says "tests pass". Cubicle runs your own checks on exactly that commit, in an isolated sandbox, and signs the result. Anyone with your public key and your Git data can check it later, offline. A proof for an older commit never counts for a newer one.</p>
+
+<h2>One example</h2>
+<div class="example">
+<p><strong>Revision A.</strong> The author's test passes. Your check for an empty input fails: <span class="fail">FAIL</span>.</p>
+<p><strong>Revision B.</strong> The fix. Both checks pass on that commit: <span class="pass">PASS</span>. The report shows the empty-input check recovered since A.</p>
+<p><strong>Revision C.</strong> One more commit, only a README change. B's proof is now about an older commit: <span class="warn">MISMATCH</span>. C needs its own review.</p>
+</div>
+<p><a href="demo.html">See the review report for each outcome</a> (a synthetic example).</p>
+
+<h2>Three steps</h2>
+<ol>
+<li><strong>Approve the checks once.</strong> A small policy file names the commands that decide a review, such as your test suite and the cases you care about.</li>
+<li><strong>Request a review of a commit.</strong> <code>cubicle attest</code> sends that commit to the review instance, which runs the approved checks with no network and returns a signed proof.</li>
+<li><strong>Verify anywhere.</strong> <code>cubicle verify -strict</code> or <code>cubicle report</code> checks the proof against your pinned key and your own copy of the commit, and gives one decision.</li>
+</ol>
+
+<h2>Know the limits</h2>
+<p>A proof says that the approved checks passed on one commit. It says nothing about whether those checks are enough. Reviews run on Docker; without gVisor the sandbox shares the host's kernel, so run only code you control. Read the full limits before you rely on it.</p>
+
+<footer>
+<a href="https://github.com/cubicle-agent-computer/cubicle#quickstart">Install</a> ·
+<a href="https://github.com/cubicle-agent-computer/cubicle/blob/main/docs/demo.md#independent-review">How reviews work, and their limits</a> ·
+<a href="https://github.com/cubicle-agent-computer/cubicle/blob/main/SECURITY.md">Security</a> ·
+Apache 2.0
+</footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Cubicle review {{.Decision}}{{if .Example}} (synthetic example){{end}} · as of {{when .AsOf}}</title>
+<style>
+:root{--bg:#fff;--fg:#16161a;--muted:#5d5d6b;--line:#dcdce3;--soft:#f4f4f7;--pass:#0b7a3e;--fail:#b3261e;--warn:#8a5300;--bad:#6b1f1b}
+@media (prefers-color-scheme:dark){:root{--bg:#121216;--fg:#ececf1;--muted:#a3a3b3;--line:#33333d;--soft:#1c1c22;--pass:#3ddc84;--fail:#ff6b63;--warn:#ffb020;--bad:#ff8f87}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:60rem;margin:0 auto;padding:1rem}
+h1{font-size:1rem;font-weight:600;color:var(--muted);margin:.25rem 0 1rem}
+h2{font-size:1.15rem;margin:1.75rem 0 .5rem}
+.kicker{margin:0;font-size:.85rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.example{display:inline-block;border:2px solid var(--warn);color:var(--warn);padding:0 .4rem;border-radius:.3rem;font-weight:700}
+.result{border:2px solid var(--line);border-left:.6rem solid var(--muted);border-radius:.5rem;padding:1rem;background:var(--soft)}
+.result h2{margin:0 0 .5rem;font-size:1.5rem;display:flex;flex-wrap:wrap;gap:.5rem;align-items:baseline}
+.d-PASS{border-left-color:var(--pass)}.d-PASS .badge{color:var(--pass)}
+.d-FAIL{border-left-color:var(--fail)}.d-FAIL .badge{color:var(--fail)}
+.d-MISMATCH,.d-SUPERSEDED{border-left-color:var(--warn)}.d-MISMATCH .badge,.d-SUPERSEDED .badge{color:var(--warn)}
+.d-INVALID,.d-ERROR{border-left-color:var(--bad)}.d-INVALID .badge,.d-ERROR .badge{color:var(--bad)}
+.reason{font:600 .95rem ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
+.next{font-size:1.1rem;font-weight:600}
+code,.id{font:.9em ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+dl.grid{display:grid;grid-template-columns:minmax(9rem,max-content) 1fr;gap:.35rem 1rem;margin:0}
+dl.grid dt{color:var(--muted);text-align:left}
+dl.grid dd{margin:0;min-width:0}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:.4rem .5rem;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+th{color:var(--muted);font-weight:600}
+.r-passed,.c-recovered{color:var(--pass);font-weight:600}
+.r-failed,.c-failed,.c-missing{color:var(--fail);font-weight:600}
+.c-added{color:var(--warn);font-weight:600}
+details{margin:.4rem 0}
+summary{cursor:pointer;color:var(--muted)}
+.note{color:var(--muted);font-size:.92rem}
+footer{margin-top:2rem;border-top:1px solid var(--line);padding-top:.75rem;color:var(--muted);font-size:.85rem}
+@media (max-width:40rem){dl.grid{grid-template-columns:1fr}dl.grid dt{margin-top:.4rem}thead{display:none}
+ tr{display:block;border-bottom:1px solid var(--line);padding:.4rem 0}td{display:block;border:0;padding:.1rem 0}
+ td[data-label]::before{content:attr(data-label) ": ";color:var(--muted)}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<p class="kicker">Cubicle review report{{if .Example}} · <span class="example">Synthetic example</span>{{end}}</p>
+<h1>As of {{when .AsOf}} UTC. The pull request may have moved since.</h1>
+</header>
+
+<section class="result d-{{.Decision}}" aria-labelledby="decision">
+<h2><span class="badge" id="decision">{{.Decision}}</span> <span class="reason">{{.Reason}}</span></h2>
+<p>{{md .Means}}</p>
+<p class="next">Next: {{md .NextAction}}</p>
+<dl class="grid">
+<dt>Signature</dt><dd>{{sig .Signature}}</dd>
+<dt>Reviewed revision</dt><dd>{{rev .Revision}}</dd>
+<dt>Approved checks</dt><dd>{{checks .Checks}}</dd>
+{{if .Identity.ReviewedAt}}<dt>Reviewed at</dt><dd>{{when .Identity.ReviewedAt}} UTC</dd>{{end}}
+</dl>
+</section>
+
+<h2 id="identity">Revision</h2>
+<dl class="grid">
+<dt>Requested head</dt><dd>{{id .Identity.ExpectedHead}}</dd>
+{{if .Identity.ReviewedHead}}<dt>Proof's head</dt><dd>{{id .Identity.ReviewedHead}}</dd>{{end}}
+<dt>Current head</dt><dd>{{if .Identity.CurrentHead}}{{id .Identity.CurrentHead}}, read at {{when .AsOf}} UTC{{else}}not read again: this is the head the review was requested for{{end}}</dd>
+{{if .Identity.ReviewID}}<dt>Review ID</dt><dd>{{id .Identity.ReviewID}}</dd>{{end}}
+<dt>Policy fingerprint</dt><dd>{{id .Identity.PolicySHA256}}</dd>
+<dt>Repository · PR</dt><dd><code>{{.Identity.RepoID}}</code> · #{{.Identity.PR}}</dd>
+</dl>
+
+<h2 id="checks">Checks</h2>
+{{if .CheckList}}<table>
+<thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col">Run by</th><th scope="col">Duration</th></tr></thead>
+<tbody>{{range .CheckList}}
+<tr><td data-label="Check"><code>{{.Name}}</code><details><summary>Command</summary><code>{{.Command}}</code></details></td>
+<td data-label="Result" class="r-{{.Result}}">{{.Result}} (exit {{.ExitCode}})</td><td data-label="Run by">{{.Actor}}</td><td data-label="Duration">{{.Duration}}</td></tr>{{end}}
+</tbody></table>
+{{else}}<p class="note">No check results are shown: {{if eq .Signature "valid"}}the proof names no reviewed revision.{{else}}nothing from an unverified proof is trusted.{{end}}</p>{{end}}
+
+{{with .Comparison}}<h2 id="comparison">Compared with the earlier review</h2>
+<p><strong>{{outcome .Outcome}}.</strong> {{.Message}}</p>
+{{if .Rows}}<table>
+<thead><tr><th scope="col">Check</th><th scope="col">Before</th><th scope="col">Now</th><th scope="col">Change</th></tr></thead>
+<tbody>{{range .Rows}}<tr><td data-label="Check"><code>{{.Name}}</code></td><td data-label="Before">{{.Before}}</td><td data-label="Now">{{.After}}</td><td data-label="Change" class="c-{{.Change}}">{{.Change}}</td></tr>{{end}}
+</tbody></table>{{end}}{{end}}
+
+<h2 id="activity">Activity</h2>
+{{with .Replay}}<p>{{if .File}}<a href="{{.File}}">Open the local replay</a> ({{.Source}}). {{end}}{{.Note}}</p>
+{{else}}<p class="note">No local replay was given. The decision above does not need one: it rests on the signed proof and the reviewer's own Git data.</p>{{end}}
+<p class="note">The checks were run by the Cubicle review instance, not by the change's author. The author's own session is not part of this review.</p>
+
+<details>
+<summary>Technical details</summary>
+<dl class="grid">
+<dt>Measured</dt><dd>{{md .Measured}}</dd>
+<dt>Not known</dt><dd>{{md .Unknown}}</dd>
+<dt>Verified at</dt><dd>{{when .Identity.CheckedAt}} UTC</dd>
+<dt>Exit status</dt><dd><code>{{.Exit}}</code> (as <code>cubicle verify -strict</code>)</dd>
+{{with .Evidence}}<dt>Review sandbox</dt><dd><code>{{.Sandbox}}</code></dd>
+<dt>Record verdict</dt><dd><code>{{.Verdict}}</code></dd>
+<dt>Files before checks</dt><dd>{{id .TreeBefore}}</dd>
+<dt>Files after checks</dt><dd>{{id .TreeAfter}}</dd>
+{{if .Incomplete}}<dt>Missing evidence</dt><dd>{{range .Incomplete}}<div>{{.}}</div>{{end}}</dd>{{end}}{{end}}
+<dt>Schema</dt><dd><code>{{.Schema}}</code></dd>
+</dl>
+</details>
+
+<footer>Generated offline by <code>cubicle report</code> from the signed proof, the reviewer's Git data and the approved policy. It makes no network requests. {{if .Example}}All names, commits and results on this page are synthetic.{{end}}</footer>
+</main>
+</body>
+</html>

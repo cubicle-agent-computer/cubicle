@@ -16,7 +16,7 @@ echo "install-e2e"
 docker image inspect cubicle-egress:local >/dev/null 2>&1 || fail "no cubicle-egress:local image: run make local-e2e first"
 
 DIST=$T/dist scripts/package-release.sh "$V" >/dev/null
-want="LICENSE cubicle cubicle-api cubicle-attest cubicle-compare cubicle-local cubicle-mcp cubicle-mutate cubicle-receipt cubicle-replay"
+want="LICENSE cubicle cubicle-api cubicle-attest cubicle-compare cubicle-local cubicle-mcp cubicle-mutate cubicle-receipt cubicle-replay cubicle-report"
 (cd "$T/dist" && sha256sum --quiet -c checksums.txt) || fail "checksums"
 [ "$(awk '{print $2}' "$T/dist/checksums.txt" | sort | paste -sd' ')" = "$(cd "$T/dist" && ls -- *.tar.gz | sort | paste -sd' ')" ] || fail "checksum list and tarballs differ"
 for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
@@ -25,12 +25,12 @@ for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
   d=$x/cubicle_${os}_$arch
   [ "$(LC_ALL=C ls "$d" | paste -sd' ')" = "$want" ] || fail "$t holds: $(LC_ALL=C ls "$d" | paste -sd' ')"
   grep -q "^VERSION=$V " "$d/cubicle-local" || fail "$t: version not stamped"
-  for b in api attest compare mcp mutate receipt replay; do
+  for b in api attest compare mcp mutate receipt replay report; do
     m=$(go version -m "$d/cubicle-$b")
     has -qx $'\tbuild\tGOOS='"$os" <<<"$m" && has -qx $'\tbuild\tGOARCH='"$arch" <<<"$m" || fail "$t: cubicle-$b is not $os/$arch"
   done
   [ "$t" = "$(go env GOOS)/$(go env GOARCH)" ] && native=$d && label="built and run" || label="build-only"
-  ok "$t" "$(grep -c . "$T/dist/checksums.txt") checksums ok, 10 files, $label"
+  ok "$t" "$(grep -c . "$T/dist/checksums.txt") checksums ok, 11 files, $label"
 done
 [ -n "${native:-}" ] || fail "no native target"
 
@@ -64,7 +64,9 @@ c replay "$X/a log.jsonl" > "$X/out dir/re play.html"; has -qi "<html" < "$X/out
 [ "$(rc c compare "$X/a log.jsonl" "$X/a log.jsonl")" = 0 ] || fail "compare: $(cat "$T/out" "$T/err")"
 [ "$(rc c attest)" = 2 ] || fail "attest without arguments should exit 2"
 [ "$(rc c mutate)" = 2 ] && [ "$(rc c mutate verify -git "$X/no store")" = 2 ] || fail "mutate without arguments should exit 2"
-ok "argument forwarding" "receipt, verify, replay, compare, attest; paths with spaces"
+[ "$(rc c report)" = 2 ] && [ "$(rc c report -public-demo -out "$X/out dir/d.html" "$X/out dir/r.json")" = 2 ] || fail "report: no -out, or a proof with -public-demo, should exit 2"
+[ "$(rc c report -public-demo -out "$X/out dir/de mo.html")" = 0 ] && has -q "Synthetic example" < "$X/out dir/de mo.html" || fail "report -public-demo"
+ok "argument forwarding" "receipt, verify, replay, compare, attest, report; paths with spaces"
 
 [ "$(rc c review-server)" = 2 ] && has -q "set CUBICLE_REVIEW_TOKEN" < "$T/err" || fail "review-server without a token"
 [ "$(rc c review-server --port 1)" = 2 ] || fail "review-server with arguments"
