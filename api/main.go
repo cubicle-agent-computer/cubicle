@@ -262,7 +262,15 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	ip := ""
 	if s.egress.Enabled() {
 		if ip, err = s.kube.PodIP(ctx, pod); err == nil {
-			err = s.egress.Register(ctx, ip, EgressPolicy{Sandbox: id, Mode: req.Mode, Allow: req.Allow, Secrets: req.Secrets})
+			var boot string
+			boot, err = s.egress.Register(ctx, ip, EgressPolicy{Sandbox: id, Mode: req.Mode, Allow: req.Allow, Secrets: req.Secrets})
+			// Seed the cursor before the sandbox is handed out: a proxy restart before the
+			// first read is then a boot change, not an empty list read as "no connections".
+			if err == nil {
+				s.nmu.Lock()
+				s.netCur[id] = NetCursor{Boot: boot}
+				s.nmu.Unlock()
+			}
 			s.mu.Lock()
 			s.pols[id] = EgressPolicy{Sandbox: id, Mode: req.Mode, Allow: req.Allow, Secrets: req.Secrets}
 			s.mu.Unlock()
@@ -287,6 +295,9 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		delete(s.pols, id)
 		s.mu.Unlock()
+		s.nmu.Lock()
+		delete(s.netCur, id)
+		s.nmu.Unlock()
 		fail(w, http.StatusInternalServerError, errAudit)
 		return
 	}
@@ -603,7 +614,7 @@ func (s *Server) watchEgress(every time.Duration) {
 			if !open { // closed since the list was taken: its record is final
 				continue
 			}
-			err := s.egress.Register(context.Background(), r.ip, r.p)
+			_, err := s.egress.Register(context.Background(), r.ip, r.p)
 			if c := s.netCur[r.id]; c.Boot == "" {
 				// A proxy that doesn't name its run: the new one numbers events from 1.
 				// (Otherwise recordNetwork sees the restart and records the possible loss.)

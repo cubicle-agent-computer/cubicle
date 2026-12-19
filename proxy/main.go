@@ -91,6 +91,9 @@ func adminRoutes(st *State, token string) http.Handler {
 			return
 		}
 		st.Register(ip.String(), p)
+		// The run this registration lives in: the control API's event cursor starts here,
+		// so a restart before its first read is still seen.
+		w.Header().Set("X-Cubicle-Boot", bootID)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	m.HandleFunc("DELETE /v1/sandboxes/{ip}", func(w http.ResponseWriter, r *http.Request) {
