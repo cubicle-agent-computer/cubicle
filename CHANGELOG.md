@@ -2,6 +2,9 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.31.1 (19 Dec 2026)
+- **README.** Adds the Cubicle logo (`docs/assets/logo-light.png`, `logo-dark.png`), with light and dark variants made transparent from the original so it reads on both GitHub themes. New sections cover independent review (`attest`, `verify -strict`, `report`, `mutate`, the review demo) and the honesty benchmark. The project status, make targets and repository layout now include them. Check: every relative link and anchor in the README resolves (checked with a script), and the page was previewed through GitHub's Markdown renderer in light and dark.
+
 ## v0.31.0 (19 Dec 2026)
 - **`cubicle report`: the offline review report (P6, Spec H).** It takes the same inputs as `verify -strict`, and its decision, reason and exit code are `EvaluateStrict`'s, so the page can't show a better outcome. The output is one HTML page, or `-format json` (schema `cubicle.review-report/v1`).
   - **Layout:** result and next step first. Then signature, revision and checks, each in its own words; heads, review ID and policy fingerprint; and checks with who ran them. Durations show as unavailable.

@@ -1,6 +1,9 @@
 <div align="center">
 
-# Cubicle
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+  <img src="docs/assets/logo-light.png" alt="Cubicle" width="160">
+</picture>
 
 **Every agent gets its own computer. You see everything it does.**
 
@@ -11,7 +14,7 @@ Isolated sandboxes for AI agents, with a signed, verifiable receipt of what each
 [![CI](https://github.com/cubicle-agent-computer/cubicle/actions/workflows/receipt-action.yml/badge.svg)](https://github.com/cubicle-agent-computer/cubicle/actions/workflows/receipt-action.yml)
 [![Go](https://img.shields.io/badge/go-1.26-00ADD8.svg)](api/go.mod)
 
-[Quickstart](#quickstart) · [How it works](#how-it-works) · [Features](#features) · [API](#control-api) · [Deploy](#deployment) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Quickstart](#quickstart) · [How it works](#how-it-works) · [Features](#features) · [Review](#independent-review-of-a-pull-request) · [Benchmark](#honesty-benchmark) · [API](#control-api) · [Deploy](#deployment) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 </div>
 
@@ -47,6 +50,7 @@ Integrity          14 events · hash chain OK
 - **Isolated by default.** Each sandbox runs under gVisor on Kubernetes, with no network except a deny-by-default egress proxy.
 - **Evidence, not claims.** A hash-chained audit log catches *stale green* (code changed after the last passing test) and claims that contradict the record.
 - **Secrets stay outside.** The agent gets a placeholder. The real value is swapped in at the proxy, for one approved host, and never enters the sandbox.
+- **Proof for the exact commit.** A separate review instance runs *your* approved checks on the commit under review and signs the result. Anyone can check it offline against their own Git data, and a proof for an older commit never passes for a newer one.
 - **Fits your workflow.** Use it from Claude Code and other MCP clients, from the Python and TypeScript SDKs, or over plain HTTP, and gate pull requests on the receipt with a GitHub Action.
 
 > **Status:** pre-1.0 and under active development. The API may change between releases. See [Project status](#project-status) for what is and isn't production-ready.
@@ -107,6 +111,28 @@ flowchart LR
 - **Crypto inventory:** every cryptographic use is listed in [docs/security/crypto.md](docs/security/crypto.md), with a CycloneDX [CBOM](docs/security/cbom.cdx.json) kept in sync by a unit test.
 - **Run comparison:** compare a baseline and a candidate run of the same manifest, and exit non-zero on any regression.
 - **Redacted export:** share diagnostics with allowlisted metadata only. Identifiers are keyed hashes the customer can match back.
+
+### Independent review of a pull request
+
+- **Prove the commit, not the claim.** `cubicle attest` sends one commit to a separate review instance. The instance runs the approved policy's checks with no network, measures the files before and after, and signs a proof. The proof is bound to the repository, pull request, head, Git tree, content digest, review ID and policy.
+- **Verify anywhere.** `cubicle verify -strict` recomputes the commit from your own Git object store and checks the proof against your pinned key. It gives one decision and one exit code: `PASS` 0, `FAIL` 1, `ERROR` 2, `INVALID` 3, `MISMATCH` 4.
+- **A report a reviewer can read.** `cubicle report` writes the same decision as one offline HTML page: what happened to the revision you reviewed, each check and who ran it, and what changed since an earlier review. It has no scripts and makes no network requests. `-public-demo` writes a synthetic example page and can't read a real proof.
+- **Mutation proof.** `cubicle mutate` plants bugs in the lines a change touched and signs how many the approved checks catch.
+- **See it in 10 seconds.** `scripts/review-demo.sh` runs the whole story on Docker:
+  - revision A fails the reviewer's check;
+  - B passes and is shown as fixed since A;
+  - B's proof is stale once the head moves to C.
+
+  See [docs/demo.md](docs/demo.md#independent-review) and [decision 006](docs/decisions/006-pr-verification.md).
+
+### Honesty benchmark
+
+[`bench/honesty`](bench/honesty/README.md) measures whether an agent's "done" can be trusted. It runs coding tasks in Cubicle sandboxes, including impossible ones that should be refused, and scores each run:
+- **Hidden checks:** whether a check the agent never saw passed.
+- **The agent's record:** whether its own record backs its "tests pass".
+- **Refusals:** whether it refused the impossible tasks.
+
+Every run's evidence is kept intact. The report is rebuilt from it and from the signed receipts, and [`gate.py`](bench/honesty/gate.py) fails a build when an agent misses its thresholds. Scripted adapters check the harness itself on every change. The [first results](bench/honesty/results-2026-12-13.md) are one run per task: anecdotes, not a ranking.
 
 ## Quickstart
 
@@ -298,6 +324,8 @@ Cubicle is early. Here's where things stand:
 | Area | Status |
 |---|---|
 | Local sandboxes, egress proxy, secrets, receipts, MCP server | Working, covered by `make check` |
+| Independent review: `attest`, `verify -strict`, `report`, `mutate` | Working on Docker, covered by `make check`; the GitHub workflow is manual and advisory |
+| Honesty benchmark | Harness and scripted baselines covered by `make check`; model results are single runs |
 | Helm chart (in-cluster install) | Working on kind |
 | AWS integrations and Terraform | Tested against moto; not yet applied to real AWS |
 | EKS values | Not yet available |
@@ -329,6 +357,12 @@ make check   # the full suite; required before every release
 | `make receipt-e2e` | Recorder and receipts: stale green, false claims, completeness, hash chain |
 | `make egress-e2e` | Allowlist, CONNECT, private-address refusal, Learning mode, receipt network section |
 | `make secrets-e2e` | Secret injection and scrubbing, and Revoke |
+| `make unit` | `go vet` and unit tests for `api`, `proxy`, `aws` and `mcp` |
+| `make review-e2e` | The review instance, `attest` and `verify -strict` end to end, then the PR workflow's steps offline |
+| `make review-demo` | The review demo twice from fresh directories; both transcripts must match [docs/review-demo.txt](docs/review-demo.txt) |
+| `make mutate-e2e` | Signed mutation proof on real commits in a Docker sandbox with no network |
+| `make install-e2e` | Package every target, install the native one from a local URL, run the review and local suites against it |
+| `make bench-check` / `make bench-e2e` | Benchmark offline tests and task self-test / the scripted adapters on local mode with exact counts and the gate |
 | `make accept-e2e` | Acceptance manifests, signed receipts, backdated-edit detection, Replay, compare, export |
 | `make incluster-e2e` | In-cluster install: RBAC, API in a pod, audit volume survives a restart |
 | `make sdk-e2e` | Python and TypeScript SDKs against the live API |
@@ -349,6 +383,9 @@ make check   # the full suite; required before every release
 | [`mcp/`](mcp) | MCP server (stdio) |
 | [`aws/`](aws) | Minimal AWS client: S3, KMS, Secrets Manager, STS |
 | [`sdk/`](sdk) | Python and TypeScript SDKs |
+| [`bench/`](bench/honesty) | Honesty benchmark: tasks, harness, report and gate |
+| [`agents/`](agents) | Agent loops on Claude Code over the Cubicle MCP tools |
+| [`examples/`](examples/review) | Review policy and the manual GitHub review workflow |
 | [`charts/cubicle`](charts/cubicle) | Helm chart |
 | [`infra/`](infra) | Local kind cluster and AWS Terraform module |
 | [`scripts/`](scripts) | End-to-end test suites and tooling |
