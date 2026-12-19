@@ -2,6 +2,9 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.31.2 (19 Dec 2026)
+- **Docs: verify quickstart and pilot guide (P7, Day 28).** `docs/quickstart-verify.md` takes a new user from the installed commands through a synthetic two-commit repository to all three outcomes in about 15 minutes: FAIL on the reviewer's check, PASS, and MISMATCH once the head moves. It needs no clone and no Go, and its policy pin uses `openssl` so it runs on macOS without `sha256sum`. `docs/pilot.md` covers the advisory pilot on one real repository: what to agree first, what to record (including which existing CI check covers the same ground) and how to stop. The README links both. Check: every code block in the quickstart, run in order as a fresh user with no Go on PATH against the v0.31.1 tarball, gives the documented decisions and exit codes (1, 0, 0, 1, 4), leaves no review container and removes the lab. Every relative link and anchor in the three files resolves. This is a self-test by the author. An independent participant is still pending.
+
 ## v0.31.1 (19 Dec 2026)
 - **README.** Adds the Cubicle logo (`docs/assets/logo-light.png`, `logo-dark.png`), with light and dark variants made transparent from the original so it reads on both GitHub themes. New sections cover independent review (`attest`, `verify -strict`, `report`, `mutate`, the review demo) and the honesty benchmark. The project status, make targets and repository layout now include them. Check: every relative link and anchor in the README resolves (checked with a script), and the page was previewed through GitHub's Markdown renderer in light and dark.
 

@@ -123,7 +123,7 @@ flowchart LR
   - B passes and is shown as fixed since A;
   - B's proof is stale once the head moves to C.
 
-  See [docs/demo.md](docs/demo.md#independent-review) and [decision 006](docs/decisions/006-pr-verification.md).
+  To try it yourself from the installed commands, follow the [15-minute verify quickstart](docs/quickstart-verify.md). To run it on a real repository, see the [pilot guide](docs/pilot.md). For the details, see [docs/demo.md](docs/demo.md#independent-review) and [decision 006](docs/decisions/006-pr-verification.md).
 
 ### Honesty benchmark
 
