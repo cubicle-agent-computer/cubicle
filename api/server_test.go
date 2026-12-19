@@ -281,7 +281,7 @@ func TestParseSnapshot(t *testing.T) {
 	if _, err := parseSnapshot(ExecResult{}, errors.New("transport")); err == nil {
 		t.Fatal("transport error ignored")
 	}
-	line := "/workspace/f\t1\t1.5\n"
+	line := "1\t1.5\t/workspace/f\x00"
 	if m, err := parseSnapshot(ExecResult{Stdout: strings.Repeat(line, snapshotMax)}, nil); err != nil || len(m) != 1 {
 		t.Fatalf("%d lines: %v", snapshotMax, err)
 	}
@@ -290,6 +290,13 @@ func TestParseSnapshot(t *testing.T) {
 	}
 	if m, err := parseSnapshot(ExecResult{}, nil); err != nil || len(m) != 0 {
 		t.Fatalf("empty guest: %v", err)
+	}
+	odd := "2\t3.5\t/workspace/a\tb.txt\x004\t5\t/workspace/new\nline\x00"
+	if m, err := parseSnapshot(ExecResult{Stdout: odd}, nil); err != nil || m["/workspace/a\tb.txt"].Size != 2 || m["/workspace/new\nline"].Size != 4 {
+		t.Fatalf("unusual filenames: %v %v", m, err)
+	}
+	if _, err := parseSnapshot(ExecResult{Stdout: "/workspace/f\t1\n"}, nil); err == nil {
+		t.Fatal("unreadable record skipped")
 	}
 }
 
