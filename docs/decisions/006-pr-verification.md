@@ -69,5 +69,15 @@ From the local Python and Git example (`Cubicle-Demo-Fixture.py`, run on 14 Dec 
 
 Expected file digests: golden vector (`a.txt` = `41 0a`, `src/b.bin` = `00 ff`) `79b193e9085d8b4f0e9f42eb40844fbda76ae72c9e532e412694153cc5cd5fce`; `testdata/binding/vector/` `58a8acb9a2b7faa402fa4c5475f838761916978cca94033a63356ee55bc9febe`. Both were computed by `testdata/binding/files_digest.py` (stdlib Python, separate from the Go code).
 
+## Independent run and strict decision (P3)
+
+- **Review instance.** `POST /reviews` exists only when `CUBICLE_REVIEW_TOKEN` is set, and then the session routes do not. The instance refuses to start unless it listens on loopback, uses Docker with no network and no egress proxy, runs an image pinned by digest, has a real API key and a separate 32+ character reviewer token, and pins the approved manifest's sha256 (`CUBICLE_REVIEW_MANIFEST_SHA256`). One review runs at a time (`429` otherwise).
+- **Before any compute** the request is decoded strictly (unknown, duplicate or case-variant fields, trailing data), the manifest must hash to the pin, the files must pass the same path rules as `ExportGit` and the pilot limits, and their `cubicle-files-v1` digest is recomputed and must equal the subject's.
+- **Lifecycle.** A fresh sandbox (`rev-…`, never in the session map) is checked for isolation; its work directory must measure empty; the files are written; the guest walker (`api/binding/guest.py`, run as `/usr/local/bin/python3 -I -B -S` from the read-only root) must report the subject's digest before any project code runs. The file baseline is taken after import, so imported files are not edits. Each check runs with its output discarded, 90 s each and 10 min in all; a check over its limit is exit 124, a check that can't be run stops the run (`502`). The walker measures again; the acceptance event carries the subject; the sandbox is released (a failed release returns `500` and no result) before the receipt is signed.
+- **Decision.** `api/reviewcheck.EvaluateStrict` is the only decision function: `attest` and `receipt verify -strict` both call it. Signatures are verified before any payload field is read. Reasons in order: `INPUT_INVALID` (2), `SIGNATURE_INVALID` (3), `REPO_`/`PR_`/`HEAD_`/`GIT_TREE_`/`FILES_`/`REVIEW_ID_MISMATCH`, `POLICY_MISMATCH`, `EVIDENCE_INCOMPLETE` (4), `TREE_CHANGED`, `CHECK_FAILED`, `FLAGGED` (1), `MATCHED` (0). A pass states its scope: the named checks on that commit, nothing else.
+- **Proofs.** `attest` saves a proof only for `PASS` and `FAIL` (a completed failing run is evidence), as a new 0600 file linked into place, never overwriting.
+
+Expected outcomes for the reference fixture are in `examples/review/README.md`; `make review-e2e` checks every one against real commits on Docker.
+
 ## Out of scope
 Signature verification alone stays as it is for existing callers of the Action. Automatic status enforcement, merge queues and hosted storage are separate proposals (see 007).

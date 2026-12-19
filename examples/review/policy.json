@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "workdir": "/workspace",
+  "checks": [
+    {"name": "visible", "run": "python3 -B -m unittest -q test_pages"},
+    {"name": "empty", "run": "python3 -B -c 'from pages import next_token; assert next_token([]) is None'"}
+  ]
+}
