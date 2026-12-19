@@ -1,0 +1,61 @@
+name: Cubicle review – fetch a pull request
+description: >
+  For a manual strict review (plan Spec E): resolve an open, same-repository pull request
+  through GitHub's API, fetch its head as Git data into a new object store, and read the
+  published proof (proofs/REVIEW_ID.json) from a separate evidence commit. Runs nothing from
+  the pull request. Feed the outputs to the receipt Action in strict mode.
+inputs:
+  pr:
+    description: Pull request number.
+    required: true
+  review-id:
+    description: The review ID the reviewer issued (32 lowercase hex).
+    required: true
+  evidence-commit:
+    description: Full commit ID of the evidence commit holding proofs/REVIEW_ID.json. It must not be on the pull request's branch.
+    required: true
+  base-branch:
+    description: The branch the pull request must target.
+    default: ${{ github.event.repository.default_branch }}
+  github-token:
+    description: Token that can read the pull request and the repository.
+    default: ${{ github.token }}
+outputs:
+  repo-id:
+    description: The repository's numeric ID.
+    value: ${{ steps.pr.outputs.repo-id }}
+  head:
+    description: The pull request's head, as fetched.
+    value: ${{ steps.pr.outputs.head }}
+  git-dir:
+    description: A new bare Git store holding the head.
+    value: ${{ steps.pr.outputs.git-dir }}
+  receipt:
+    description: Where the proof was written (absent if there is none).
+    value: ${{ steps.pr.outputs.receipt }}
+  unavailable:
+    description: Empty when the proof was read; missing (no proof for this review ID) or access (the evidence commit could not be read).
+    value: ${{ steps.pr.outputs.unavailable }}
+runs:
+  using: composite
+  steps:
+    - id: pr
+      shell: bash
+      env:
+        GH_REPO: ${{ github.repository }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR: ${{ inputs.pr }}
+        RID: ${{ inputs.review-id }}
+        EV: ${{ inputs.evidence-commit }}
+        BASE: ${{ inputs.base-branch }}
+        SRC_REPO: ${{ github.workspace }}
+      run: |
+        set -euo pipefail
+        P="$GITHUB_ACTION_PATH/../receipt/pr.sh"
+        out=$("$P" resolve "$PR" "$BASE")
+        read -r repo_id head <<<"$out"
+        D=$(mktemp -d "$RUNNER_TEMP/cubicle-review.XXXXXX")
+        state=$("$P" fetch "$PR" "$head" "$EV" "$RID" "$D/store.git" "$D/proof.json")
+        case $state in available) state= ;; missing|access) ;; *) echo "::error::unexpected fetch result"; exit 2 ;; esac
+        { echo "repo-id=$repo_id"; echo "head=$head"; echo "git-dir=$D/store.git"; echo "receipt=$D/proof.json"; echo "unavailable=$state"; } >> "$GITHUB_OUTPUT"
+        echo "pull request $PR: head $head, evidence ${state:-available}"

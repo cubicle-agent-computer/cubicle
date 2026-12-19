@@ -2,16 +2,52 @@
 # cubicle: the command installed by install.sh (release builds only).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
-case "${1:-}" in
-  local) shift; exec "$HERE/cubicle-local" "$@" ;;
-  version) sed -n 's/^VERSION=\([^ ]*\).*/\1/p' "$HERE/cubicle-local" ;;
-  *) cat <<USAGE
-usage: cubicle local      run Cubicle on Docker: control API on 127.0.0.1:8787, key "demo-key"
+usage() {
+  cat <<USAGE
+usage: cubicle local          run Cubicle on Docker: control API on 127.0.0.1:8787, key "demo-key"
+       cubicle review-server  run the review instance (operator only; see "Independent review" below)
+       cubicle attest ...     request a review and save its signed proof
+       cubicle verify ...     verify a receipt; with -strict, decide a review (exit 0 pass,
+                              1 failed checks, 2 unusable inputs, 3 invalid signatures, 4 mismatch)
+       cubicle receipt ...    build, sign and summarise receipts; pubkey exports the public bundle
+       cubicle compare ...    compare two receipts
+       cubicle mutate run|verify ...
+                              plant bugs in the lines a change touched and sign how many
+                              the approved checks catch (needs Docker and the review keys)
+       cubicle replay LOG     render a session's audit log as HTML
        cubicle version
+Each command takes -h for its flags.
 
 Then add it to Claude Code (with your own allowlist):
   claude mcp add cubicle --env CUBICLE_API_KEY=demo-key \\
     --env CUBICLE_EGRESS_ALLOW=pypi.org,files.pythonhosted.org -- $HERE/cubicle-mcp
+
+Independent review: set CUBICLE_REVIEW_TOKEN (32+ characters), CUBICLE_API_KEY (16+),
+CUBICLE_REVIEW_MANIFEST_SHA256 (the approved policy's sha256) and CUBICLE_DOCKER_IMAGE
+(pinned, image@sha256:...), then run cubicle review-server. It listens on 127.0.0.1:8795
+and keeps its keys and audit logs in ${CUBICLE_HOME:-~/.cubicle}/review.
 USAGE
-     [ $# -eq 0 ] || exit 2 ;;
+}
+cmd=${1:-}
+[ $# -eq 0 ] || shift
+case $cmd in
+  local) exec "$HERE/cubicle-local" "$@" ;;
+  attest) exec "$HERE/cubicle-attest" "$@" ;;
+  verify) exec "$HERE/cubicle-receipt" verify "$@" ;;
+  receipt) exec "$HERE/cubicle-receipt" "$@" ;;
+  compare) exec "$HERE/cubicle-compare" "$@" ;;
+  replay) exec "$HERE/cubicle-replay" "$@" ;;
+  mutate) exec "$HERE/cubicle-mutate" "$@" ;;
+  review-server)
+    [ $# -eq 0 ] || { echo "cubicle review-server takes no arguments: it reads its settings from the environment" >&2; exit 2; }
+    [ -n "${CUBICLE_REVIEW_TOKEN:-}" ] || { echo "cubicle review-server: set CUBICLE_REVIEW_TOKEN and the rest of the review settings (cubicle help)" >&2; exit 2; }
+    R=${CUBICLE_HOME:-$HOME/.cubicle}/review
+    (umask 077 && mkdir -p "$R")
+    export CUBICLE_BACKEND="${CUBICLE_BACKEND:-docker}" CUBICLE_ADDR="${CUBICLE_ADDR:-127.0.0.1:8795}" \
+      CUBICLE_AUDIT_DIR="${CUBICLE_AUDIT_DIR:-$R/audit}" CUBICLE_RECEIPT_KEY="${CUBICLE_RECEIPT_KEY:-$R/receipt-key.pem}"
+    exec "$HERE/cubicle-api" ;;
+  version) sed -n 's/^VERSION=\([^ ]*\).*/\1/p' "$HERE/cubicle-local" ;;
+  help|-h|--help) usage ;;
+  "") usage ;;
+  *) echo "cubicle: unknown command \"$cmd\"" >&2; usage >&2; exit 2 ;;
 esac

@@ -6,9 +6,11 @@
 //	receipt pubkey -key key.pem [-pq-key mldsa.pem] > bundle.pem
 //	receipt verify -strict -git STORE -head SHA -repo-id ID -pr N -review-id ID -manifest POLICY \
 //	    -pub PINNED [-format text|json] proof.json   strict review decision
+//	receipt summary -repo-id ID -pr N -head SHA [-current-head SHA] [-advisory] [-label TEXT]
+//	    [-outputs FILE] (-exit N result.json | -unavailable missing|access)   restricted Markdown summary
 //
 // Exit codes: 0 VERIFIED, 1 UNVERIFIED or FLAGGED, 2 usage, 3 integrity or signature failure.
-// With -strict: 0 pass, 1 failed checks or policy, 2 unusable inputs or interrupted execution,
+// With -strict, and for summary (whose exit is the decision it shows): 0 pass, 1 failed checks or policy, 2 unusable inputs or interrupted execution,
 // 3 invalid signatures, 4 missing or mismatched evidence (see api/reviewcheck).
 package main
 
@@ -17,6 +19,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -34,6 +37,9 @@ func die(code int, msg ...any) {
 func main() {
 	mode := "show"
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "summary" {
+		os.Exit(summary(args[1:]))
+	}
 	if len(args) > 0 && (args[0] == "sign" || args[0] == "verify" || args[0] == "pubkey") {
 		mode, args = args[0], args[1:]
 	}
@@ -167,4 +173,70 @@ func strictVerify(proofPath, pubPath, store, head, repoID string, pr int64, revi
 		fmt.Print(res.Text())
 	}
 	return res.Exit()
+}
+
+// summary renders the restricted review summary from verify -strict -format json output, read
+// as data. The decision it shows, and returns as its exit code, can only be as good as that
+// output: missing, malformed or inconsistent output is ERROR VERIFIER_FAILED, and a head that
+// moved after verification makes it SUPERSEDED.
+func summary(args []string) int {
+	fs := flag.NewFlagSet("summary", flag.ContinueOnError)
+	var rp reviewcheck.Report
+	fs.StringVar(&rp.RepoID, "repo-id", "", "expected repository ID")
+	fs.StringVar(&rp.PR, "pr", "", "pull request number")
+	fs.StringVar(&rp.ExpectedHead, "head", "", "the head the review was requested for")
+	fs.StringVar(&rp.CurrentHead, "current-head", "", "the pull request's head, read again after verifying")
+	fs.BoolVar(&rp.Advisory, "advisory", false, "say that this run does not protect the pull request's head")
+	fs.StringVar(&rp.Label, "label", "", "a line shown above the summary")
+	exit := fs.Int("exit", -1, "the exit status of verify -strict")
+	unavailable := fs.String("unavailable", "", "no result to read: missing (no proof was published) or access (it could not be read)")
+	outputs := fs.String("outputs", "", "append decision, reason and reviewed-head as name=value lines (GITHUB_OUTPUT)")
+	usage := "usage: receipt summary -repo-id ID -pr N -head SHA [-current-head SHA] [-advisory] [-label TEXT] [-outputs FILE] (-exit N result.json | -unavailable missing|access)"
+	if fs.Parse(args) != nil {
+		fmt.Fprintln(os.Stderr, usage)
+		return 2
+	}
+	if err := rp.Validate(); err != nil {
+		fmt.Fprintln(os.Stderr, "receipt summary:", err)
+		return 2
+	}
+	now := time.Now()
+	switch {
+	case *unavailable == "missing" && fs.NArg() == 0 && *exit == -1:
+		rp.Result = reviewcheck.Result{Decision: reviewcheck.Error, Reason: reviewcheck.NoEvidence, CheckedAt: now.UTC().Truncate(time.Second)}
+	case *unavailable == "access" && fs.NArg() == 0 && *exit == -1:
+		rp.Result = reviewcheck.Result{Decision: reviewcheck.Error, Reason: reviewcheck.NoAccess, CheckedAt: now.UTC().Truncate(time.Second)}
+	case *unavailable == "" && fs.NArg() == 1 && *exit >= 0:
+		b, _ := readBounded(fs.Arg(0), reviewcheck.MaxResult)
+		rp.Result = reviewcheck.ParseResult(b, *exit, rp.ExpectedHead, now)
+	default:
+		fmt.Fprintln(os.Stderr, usage)
+		return 2
+	}
+	rp = rp.Supersede()
+	if *outputs != "" {
+		f, err := os.OpenFile(*outputs, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+		if err == nil {
+			_, err = fmt.Fprintf(f, "decision=%s\nreason=%s\nreviewed-head=%s\n", rp.Decision, rp.Reason, rp.ReviewedHead)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "receipt summary:", err)
+			return 2
+		}
+	}
+	fmt.Print(rp.Markdown())
+	return rp.Exit()
+}
+
+// readBounded reads at most max+1 bytes, so an oversized file is refused, not loaded.
+func readBounded(path string, max int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, max+1))
 }

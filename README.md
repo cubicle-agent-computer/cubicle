@@ -183,7 +183,7 @@ await sbx.destroy();
 
 The [receipt Action](.github/actions/receipt/action.yml) verifies a signed receipt against your pinned public key, posts it as a PR comment (updated in place), and fails the check unless the verdict is `VERIFIED`. See [receipt-action.yml](.github/workflows/receipt-action.yml) for a working example: it is a self-test on sample receipts, so it posts nothing on the PR.
 
-A valid signature means the receipt you passed in wasn't changed after signing. It does not say which commit was tested, under which policy, or for which review. Checking that a receipt belongs to the exact revision under review needs those as separate inputs; that strict mode is planned (see [decision 006](docs/decisions/006-pr-verification.md)).
+A valid signature means the receipt you passed in wasn't changed after signing. It does not say which commit was tested, under which policy, or for which review. For that, use **strict mode** (`mode: strict`): it takes the expected repository ID, pull request, head, Git object store, review ID and approved policy, and passes only when the proof shows every approved check passing on exactly that commit. It writes a restricted summary (decision, reason, full head IDs, failed check names, what was measured, what is unknown, what to do next) and never comments. [examples/review/review.yml](examples/review/review.yml) is a manual, advisory workflow that resolves a same-repository pull request, fetches it as data with the [review-pr Action](.github/actions/review-pr/action.yml), reads the proof from a separate evidence commit and re-reads the head before the summary: a head that moved is `SUPERSEDED`. See [docs/demo.md](docs/demo.md#independent-review) and [decision 006](docs/decisions/006-pr-verification.md).
 
 ## Control API
 
@@ -225,7 +225,18 @@ The manifest is JSON, which is also valid YAML.
 <details>
 <summary><b>Command-line tools</b></summary>
 
-Run from `api/`:
+Installed with `install.sh` as one command, `cubicle` (`cubicle help`):
+
+| Command | What it does |
+|---|---|
+| `cubicle local` | Run Cubicle on Docker. |
+| `cubicle review-server` | The review instance (operator only; settings from the environment, see `cubicle help`). Listens on `127.0.0.1:8795`, keeps its keys and audit logs in `~/.cubicle/review`. |
+| `cubicle attest ...` | Request a review of one commit and save its proof (same flags as `cmd/attest` below). |
+| `cubicle verify ...` | `receipt verify`; with `-strict`, the review decision. |
+| `cubicle mutate run ...` · `mutate verify ...` | **Mutation proof**: plant small bugs in exactly the Python lines a change touched, run the approved checks on each in a sandbox with no network, and sign how many they catch. A bug that survives is shown as the line the checks would accept; if undoing the change itself survives, the checks don't test the change. See [docs/demo.md](docs/demo.md#mutation-proof). |
+| `cubicle receipt ...` · `compare ...` · `replay ...` | The receipt, compare and replay tools below. |
+
+From a checkout, run the underlying tools from `api/`:
 
 | Command | What it does |
 |---|---|

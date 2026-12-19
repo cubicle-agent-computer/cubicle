@@ -102,13 +102,6 @@ func KeyIDPQ(pub *mldsa65.PublicKey) string {
 }
 
 func Sign(r Receipt, k Keys) (Envelope, error) {
-	if k.EC == nil {
-		return Envelope{}, errors.New("no receipt key")
-	}
-	ecPub, ok := k.EC.Public().(*ecdsa.PublicKey)
-	if !ok || ecPub.Curve != elliptic.P384() {
-		return Envelope{}, errors.New("receipt key must be P-384")
-	}
 	algs := []string{Alg}
 	if k.PQ != nil {
 		algs = append(algs, AlgPQ)
@@ -117,9 +110,24 @@ func Sign(r Receipt, k Keys) (Envelope, error) {
 	if err != nil {
 		return Envelope{}, err
 	}
-	msg := pae(PayloadType, body)
+	return signEnvelope(PayloadType, body, k)
+}
+
+// signEnvelope signs body as a DSSE envelope of payloadType: ECDSA P-384, plus ML-DSA-65
+// when k has a PQ key. The payload type is inside the signed message (PAE), so a signature
+// over one type never verifies as another.
+func signEnvelope(payloadType string, body []byte, k Keys) (Envelope, error) {
+	if k.EC == nil {
+		return Envelope{}, errors.New("no receipt key")
+	}
+	ecPub, ok := k.EC.Public().(*ecdsa.PublicKey)
+	if !ok || ecPub.Curve != elliptic.P384() {
+		return Envelope{}, errors.New("receipt key must be P-384")
+	}
+	msg := pae(payloadType, body)
 	h := sha512.Sum384(msg)
 	var sig []byte
+	var err error
 	if ms, ok := k.EC.(MessageSigner); ok {
 		sig, err = ms.SignMessage(msg)
 	} else {
@@ -131,7 +139,7 @@ func Sign(r Receipt, k Keys) (Envelope, error) {
 	if !ecdsa.VerifyASN1(ecPub, h[:], sig) {
 		return Envelope{}, errors.New("receipt signer returned an invalid signature")
 	}
-	env := Envelope{PayloadType: PayloadType, Payload: base64.StdEncoding.EncodeToString(body),
+	env := Envelope{PayloadType: payloadType, Payload: base64.StdEncoding.EncodeToString(body),
 		Signatures: []Signature{{KeyID: KeyID(ecPub), Alg: Alg, Sig: base64.StdEncoding.EncodeToString(sig)}}}
 	if k.PQ != nil {
 		pq := make([]byte, mldsa65.SignatureSize)
@@ -183,36 +191,9 @@ func VerifyStrict(env Envelope, pub PublicKeys) (Receipt, error) {
 }
 
 func verify(env Envelope, pub PublicKeys) (Statement, error) {
-	if env.PayloadType != PayloadType {
-		return Statement{}, fmt.Errorf("payload type %q", env.PayloadType)
-	}
-	if pub.EC == nil {
-		return Statement{}, errors.New("an ECDSA public key is required")
-	}
-	body, err := base64.StdEncoding.DecodeString(env.Payload)
+	body, okPQ, err := verifyEnvelope(env, PayloadType, pub)
 	if err != nil {
 		return Statement{}, err
-	}
-	msg := pae(env.PayloadType, body)
-	h := sha512.Sum384(msg)
-	okEC, okPQ := false, false
-	for _, s := range env.Signatures {
-		sig, err := base64.StdEncoding.DecodeString(s.Sig)
-		if err != nil {
-			continue
-		}
-		switch {
-		case s.Alg == Alg && s.KeyID == KeyID(pub.EC):
-			okEC = okEC || ecdsa.VerifyASN1(pub.EC, h[:], sig)
-		case s.Alg == AlgPQ && pub.PQ != nil && s.KeyID == KeyIDPQ(pub.PQ):
-			okPQ = okPQ || mldsa65.Verify(pub.PQ, msg, pqContext, sig)
-		}
-	}
-	if !okEC {
-		return Statement{}, errors.New("no valid ECDSA signature from this key")
-	}
-	if pub.PQ != nil && !okPQ {
-		return Statement{}, errors.New("no valid ML-DSA-65 signature from this key")
 	}
 	var st Statement
 	if err := json.Unmarshal(body, &st); err != nil {
@@ -236,6 +217,44 @@ func verify(env Envelope, pub PublicKeys) (Statement, error) {
 		return Statement{}, fmt.Errorf("unexpected format %q", st.Format)
 	}
 	return st, nil
+}
+
+// verifyEnvelope checks the envelope's type and signatures and returns the signed body
+// and whether an ML-DSA-65 signature verified. Every key in pub must have a valid
+// signature. The body is not parsed.
+func verifyEnvelope(env Envelope, payloadType string, pub PublicKeys) ([]byte, bool, error) {
+	if env.PayloadType != payloadType {
+		return nil, false, fmt.Errorf("payload type %q", env.PayloadType)
+	}
+	if pub.EC == nil {
+		return nil, false, errors.New("an ECDSA public key is required")
+	}
+	body, err := base64.StdEncoding.DecodeString(env.Payload)
+	if err != nil {
+		return nil, false, err
+	}
+	msg := pae(env.PayloadType, body)
+	h := sha512.Sum384(msg)
+	okEC, okPQ := false, false
+	for _, s := range env.Signatures {
+		sig, err := base64.StdEncoding.DecodeString(s.Sig)
+		if err != nil {
+			continue
+		}
+		switch {
+		case s.Alg == Alg && s.KeyID == KeyID(pub.EC):
+			okEC = okEC || ecdsa.VerifyASN1(pub.EC, h[:], sig)
+		case s.Alg == AlgPQ && pub.PQ != nil && s.KeyID == KeyIDPQ(pub.PQ):
+			okPQ = okPQ || mldsa65.Verify(pub.PQ, msg, pqContext, sig)
+		}
+	}
+	if !okEC {
+		return nil, false, errors.New("no valid ECDSA signature from this key")
+	}
+	if pub.PQ != nil && !okPQ {
+		return nil, false, errors.New("no valid ML-DSA-65 signature from this key")
+	}
+	return body, okPQ, nil
 }
 
 // LoadOrCreateKey reads a PKCS#8 P-384 key, creating it (mode 0600) if it doesn't exist.
