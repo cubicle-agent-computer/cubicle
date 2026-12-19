@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -372,5 +373,51 @@ func TestSignVerify(t *testing.T) {
 	}
 	if _, err := receipt.SignPayload(PayloadType, []byte("{}"), receipt.Keys{EC: k.EC}); err == nil {
 		t.Error("SignPayload signed without ML-DSA")
+	}
+}
+
+// #45 review: Git ends a "---"/"+++" path that has a space with a tab. Such a file is still
+// a target next to an ordinary one.
+func TestParseDiffPathWithSpace(t *testing.T) {
+	d, err := parseDiff("diff --git a/my file.py b/my file.py\n--- a/my file.py\t\n+++ b/my file.py\t\n@@ -1 +1 @@\n-x = 1\n+x = 2\n" +
+		"diff --git a/other.py b/other.py\n--- a/other.py\n+++ b/other.py\n@@ -3 +3 @@\n-y = 1\n+y = 2\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(d.Targets) != "map[my file.py:[1] other.py:[3]]" {
+		t.Fatalf("targets %v", d.Targets)
+	}
+}
+
+// #45 review: the mutant budget applies while mutants are made: with max_mutants 2 the
+// engine makes 3 (the third only says the plan was cut), however many lines changed.
+func TestEnginePlanStopsAtBudget(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	src := strings.Repeat("x = 1 + 2 == 3\n", 200)
+	lines := make([]int, 200)
+	for i := range lines {
+		lines[i] = i + 1
+	}
+	tl, _ := json.Marshal(lines)
+	probe := strings.TrimSuffix(engine, "\nif __name__ == \"__main__\":\n    main()\n") + `
+made = [0]
+inner = mutants_for
+def mutants_for(*a):
+    for m in inner(*a):
+        made[0] += 1
+        yield m
+plan, truncated = plan_for({"m.py": ` + string(tl) + `}, {"m.py": ` + fmt.Sprintf("%q", src) + `.encode()}, 2)
+assert len(plan) == 2 and truncated and made[0] == 3, (len(plan), truncated, made[0])
+assert all("_source" not in m for m in plan)
+print("ok")
+`
+	if probe == engine {
+		t.Fatal("engine no longer ends with the main guard")
+	}
+	out, err := exec.Command("python3", "-I", "-B", "-S", "-c", probe).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("%v: %s", err, out)
 	}
 }

@@ -142,6 +142,15 @@ func ChangedLines(ctx context.Context, gitDir, base, head string) (Diff, error) 
 	return parseDiff(string(diff))
 }
 
+// headerPath drops the tab Git writes after a "---"/"+++" path that contains a space.
+// A path with a tab of its own is quoted, and quoted paths are refused.
+func headerPath(p string) string {
+	if i := strings.IndexByte(p, '\t'); i >= 0 {
+		return p[:i]
+	}
+	return p
+}
+
 // parseDiff reads unified diff output with no context lines. Inside a hunk it counts lines
 // from the header, so file text that looks like a header is never taken for one.
 func parseDiff(diff string) (Diff, error) {
@@ -160,10 +169,10 @@ func parseDiff(diff string) (Diff, error) {
 		case oldLeft > 0 || newLeft > 0:
 			return Diff{}, fmt.Errorf("unexpected line inside a hunk: %q", l)
 		case strings.HasPrefix(l, "--- "):
-			from = strings.TrimPrefix(l, "--- ")
+			from = headerPath(strings.TrimPrefix(l, "--- "))
 		case strings.HasPrefix(l, "+++ "):
 			path = ""
-			switch p := strings.TrimPrefix(l, "+++ "); {
+			switch p := headerPath(strings.TrimPrefix(l, "+++ ")); {
 			case strings.HasPrefix(p, `"`) || strings.HasPrefix(from, `"`):
 				return Diff{}, fmt.Errorf("unsupported path %s", p)
 			case p != "/dev/null" && strings.HasPrefix(p, "b/") && strings.HasSuffix(p, ".py"):

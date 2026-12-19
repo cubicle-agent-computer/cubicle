@@ -4,7 +4,7 @@
 # time in a changed line, runs the approved checks on a fresh copy of the tree, and records
 # whether any check noticed. Source is only tokenized and parsed to make mutants; the project
 # code runs only through the approved checks.
-import ast, base64, io, json, os, shutil, signal, subprocess, sys, tempfile, time, tokenize
+import ast, base64, hashlib, io, itertools, json, os, shutil, signal, subprocess, sys, tempfile, time, tokenize
 
 FORMAT = "cubicle-mutate-engine/v1"
 SWAP = {"==": "!=", "!=": "==", "<": "<=", "<=": "<", ">": ">=", ">=": ">",
@@ -25,15 +25,16 @@ def safe(path):
 
 
 def mutants_for(path, src, lines):
-    """Every mutant of the given 1-based lines, as (line, col, op, new_line_text)."""
+    """Yields every valid mutant of the given 1-based lines, in order. Candidates are kept as
+    edits, not text, and each mutated source is dropped once parsed, so memory stays near one
+    copy of the file however many candidates there are."""
     text = src.decode("utf-8")
     rows = text.split("\n")
     want = set(lines)
     found = []
 
     def add(row, c0, c1, new, op):
-        line = rows[row - 1]
-        found.append((row, c0, op, line[:c0] + new + line[c1:]))
+        found.append((row, c0, op, c1, new))
 
     toks = list(tokenize.tokenize(io.BytesIO(src).readline))
     for i, t in enumerate(toks):
@@ -71,19 +72,43 @@ def mutants_for(path, src, lines):
                     b = len(line.encode("utf-8")[:node.col_offset].decode("utf-8"))
                     e = len(line.encode("utf-8")[:node.end_col_offset].decode("utf-8"))
                     add(node.lineno, b, e, seg, op)
-    result, seen = [], set()
-    for row, col, op, new in sorted(found):
-        if new == rows[row - 1] or (row, new) in seen:
+    del tree, toks
+    seen = set()
+    for row, col, op, c1, rep in sorted(found):
+        line = rows[row - 1]
+        if line[col:c1] == rep:
             continue
-        mutated = "\n".join(rows[:row - 1] + [new] + rows[row:])
+        new = line[:col] + rep + line[c1:]
+        key = (row, hashlib.sha256(new.encode("utf-8", "surrogatepass")).digest())
+        if key in seen:
+            continue
         try:
-            ast.parse(mutated)
+            ast.parse("\n".join(rows[:row - 1] + [new] + rows[row:]))
         except (SyntaxError, ValueError):
             continue
-        seen.add((row, new))
-        result.append({"path": path, "line": row, "col": col, "op": op,
-                       "original": rows[row - 1][:MAXLINE], "mutated": new[:MAXLINE], "_source": mutated})
-    return result
+        seen.add(key)
+        yield {"path": path, "line": row, "col": col, "op": op,
+               "original": line[:MAXLINE], "mutated": new[:MAXLINE], "_new": new}
+
+
+def mutated_source(src, row, new):
+    rows = src.decode("utf-8").split("\n")
+    return "\n".join(rows[:row - 1] + [new] + rows[row:])
+
+
+def plan_for(targets, sources, limit):
+    """The first limit mutants, and whether there were more. Generation stops at one past
+    the limit: that one only says the plan was cut."""
+    def every():
+        for path, lines in sorted(targets.items()):
+            if path not in sources:
+                out({"format": FORMAT, "error": "target not in the tree"}, 3)
+            try:
+                yield from mutants_for(path, sources[path], lines)
+            except (SyntaxError, ValueError, UnicodeDecodeError, tokenize.TokenError):
+                out({"format": FORMAT, "error": "cannot parse " + path}, 3)
+    plan = list(itertools.islice(every(), limit + 1))
+    return plan[:limit], len(plan) > limit
 
 
 ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp", "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
@@ -140,16 +165,7 @@ def main():
         with open(dst, "xb") as fh:
             fh.write(data)
         sources[f["path"]] = data
-    plan = []
-    for path, lines in sorted(req["targets"].items()):
-        if path not in sources:
-            out({"format": FORMAT, "error": "target not in the tree"}, 3)
-        try:
-            plan += mutants_for(path, sources[path], lines)
-        except (SyntaxError, ValueError, UnicodeDecodeError, tokenize.TokenError):
-            out({"format": FORMAT, "error": "cannot parse " + path}, 3)
-    truncated = len(plan) > limit
-    plan = plan[:limit]
+    plan, truncated = plan_for(req["targets"], sources, limit)
     fresh(orig, workdir)
     t0 = time.monotonic()
     noticed = run_checks(workdir, checks, timeout)
@@ -159,7 +175,7 @@ def main():
     for m in plan:
         fresh(orig, workdir)
         with open(os.path.join(workdir, m["path"]), "w", encoding="utf-8", newline="") as fh:
-            fh.write(m.pop("_source"))
+            fh.write(mutated_source(sources[m["path"]], m["line"], m.pop("_new")))
         noticed = run_checks(workdir, checks, timeout)
         m["outcome"] = "killed" if noticed else "survived"
         m["killed_by"] = noticed[0] if noticed else ""
@@ -169,4 +185,5 @@ def main():
          "truncated": truncated, "seconds": round(time.monotonic() - t0, 1)})
 
 
-main()
+if __name__ == "__main__":
+    main()
