@@ -2,7 +2,7 @@
 export DOCKER_HOST ?= unix:///var/run/docker.sock
 export KUBECONFIG := $(CURDIR)/.cache/kubeconfig
 
-.PHONY: up down api local local-e2e video-local clean video deploy chart-check aws-e2e tf-local incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e review-e2e mutate-e2e bench-check bench-e2e install-e2e tf-check unit demo check
+.PHONY: up down api local local-e2e video-local clean video deploy chart-check aws-e2e tf-local incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e review-e2e review-demo mutate-e2e bench-check bench-e2e install-e2e tf-check unit demo check
 up:
 	infra/local/up.sh
 api:
@@ -13,6 +13,11 @@ local-e2e: # local mode end to end (Docker only)
 	scripts/local-e2e.sh
 review-e2e: # the review instance, attest and verify -strict end to end, then the PR workflow's steps offline (Docker only)
 	scripts/review-e2e.sh
+review-demo: # the 90-second review demo twice from fresh directories; both transcripts must match docs/review-demo.txt (Docker only)
+	rm -rf .cache/review-demo
+	scripts/review-demo.sh .cache/review-demo/1 > /dev/null && scripts/review-demo.sh .cache/review-demo/2 > /dev/null
+	diff docs/review-demo.txt .cache/review-demo/1/transcript.txt && diff docs/review-demo.txt .cache/review-demo/2/transcript.txt
+	@echo "review-demo: PASS, two fresh runs with the same decisions and checks; reports and site/ in .cache/review-demo/1"
 bench-check: # the benchmark's offline tests and task self-test (Python, PyYAML; no Docker, no model)
 	python3 -B -m unittest discover -s bench/honesty -p 'test_*.py'
 	bash bench/honesty/selftest.sh
@@ -85,5 +90,5 @@ unit:
 	cd aws && go vet ./... && go test ./...
 	cd mcp && go vet ./... && go test ./...
 	cd sdk/python && python3 -m unittest discover -s tests -q
-check: unit bench-check local-e2e review-e2e mutate-e2e install-e2e tf-check chart-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e incluster-e2e aws-e2e tf-local
+check: unit bench-check local-e2e review-e2e review-demo mutate-e2e install-e2e tf-check chart-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e incluster-e2e aws-e2e tf-local
 	@$(MAKE) --no-print-directory clean  # passed: drop the logs (they are kept when something fails)

@@ -1,0 +1,22 @@
+{
+  "schema": "cubicle.review-report/v1",
+  "example": true,
+  "as_of": "2026-12-20T10:05:00Z",
+  "signature": "invalid",
+  "revision": "unknown",
+  "checks": "unknown",
+  "decision": "INVALID",
+  "reason": "SIGNATURE_INVALID",
+  "next_action": "Do not use it. Ask the reviewer for a new review.",
+  "means": "The proof's signatures do not verify against the pinned keys, or it was changed after signing. Its contents are not shown.",
+  "measured": "Only the signatures.",
+  "unknown": "Everything the proof claims.",
+  "exit": 3,
+  "identity": {
+    "repo_id": "123456",
+    "pr": "7",
+    "expected_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policy_sha256": "d908e27b823412985a97c105a3b6c5be4887272858e76003f41a99c346493eec",
+    "checked_at": "2026-12-20T10:05:00Z"
+  }
+}

@@ -15,6 +15,10 @@ usage: cubicle local          run Cubicle on Docker: control API on 127.0.0.1:87
                               plant bugs in the lines a change touched and sign how many
                               the approved checks catch (needs Docker and the review keys)
        cubicle replay LOG     render a session's audit log as HTML
+       cubicle report ... -out FILE
+                              the offline review report: the verify -strict decision as one
+                              private HTML page (or -format json); -public-demo writes the
+                              synthetic example page and reads nothing else
        cubicle version
 Each command takes -h for its flags.
 
@@ -37,6 +41,7 @@ case $cmd in
   receipt) exec "$HERE/cubicle-receipt" "$@" ;;
   compare) exec "$HERE/cubicle-compare" "$@" ;;
   replay) exec "$HERE/cubicle-replay" "$@" ;;
+  report) exec "$HERE/cubicle-report" "$@" ;;
   mutate) exec "$HERE/cubicle-mutate" "$@" ;;
   review-server)
     [ $# -eq 0 ] || { echo "cubicle review-server takes no arguments: it reads its settings from the environment" >&2; exit 2; }

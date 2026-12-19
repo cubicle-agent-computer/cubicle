@@ -1,0 +1,49 @@
+{
+  "schema": "cubicle.review-report/v1",
+  "example": true,
+  "as_of": "2026-12-20T10:05:00Z",
+  "signature": "valid",
+  "revision": "same",
+  "checks": "passed",
+  "decision": "PASS",
+  "reason": "MATCHED",
+  "next_action": "Review the diff as usual. A new push needs a new review.",
+  "means": "The approved checks passed on exactly this commit.",
+  "measured": "Both signatures verified against the pinned keys. The commit's files were recomputed from Git and matched what the sandbox measured before the checks. Every approved check ran, exited 0 and left the files unchanged.",
+  "unknown": "Whether the approved checks are enough to trust the change. Nothing is known about later commits.",
+  "exit": 0,
+  "identity": {
+    "repo_id": "123456",
+    "pr": "7",
+    "expected_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "reviewed_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "review_id": "dddddddddddddddddddddddddddddddd",
+    "policy_sha256": "d908e27b823412985a97c105a3b6c5be4887272858e76003f41a99c346493eec",
+    "reviewed_at": "2026-12-20T10:00:02Z",
+    "checked_at": "2026-12-20T10:05:00Z"
+  },
+  "check_list": [
+    {
+      "name": "visible",
+      "command": "python3 -B -m unittest -q test_pages",
+      "result": "passed",
+      "exit_code": 0,
+      "actor": "Cubicle review instance",
+      "duration": "unavailable"
+    },
+    {
+      "name": "empty",
+      "command": "python3 -B -c 'from pages import next_token; assert next_token([]) is None'",
+      "result": "passed",
+      "exit_code": 0,
+      "actor": "Cubicle review instance",
+      "duration": "unavailable"
+    }
+  ],
+  "evidence": {
+    "sandbox": "rev-1",
+    "verdict": "VERIFIED",
+    "tree_before": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "tree_after": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  }
+}

@@ -1,0 +1,14 @@
+Cubicle review demo. The author is scripted: these commits are written by the demo, not by an agent.
+Policy: the reviewer's own checks, 'visible' (the author's test) and 'empty' (next_token([]) is None).
+
+1. Revision A efa2f0d09e13: the author's visible test passes.
+   Cubicle review of A: FAIL CHECK_FAILED empty
+   Report A.html: FAIL CHECK_FAILED, linked to the review's local replay
+2. Revision B d926773846e2 fixes the empty page.
+   Cubicle review of B: PASS MATCHED
+   Report B.html: PASS MATCHED
+   Compared with A: improved; visible unchanged, empty recovered
+3. The head moves to C 00a959034251 (README only).
+   B's proof, checked for C: MISMATCH HEAD_MISMATCH
+   B's proof, checked again for B with no sandbox running: PASS MATCHED
+4. Public page: site/ holds demo.html (synthetic example) and index.html, and nothing from this run.
