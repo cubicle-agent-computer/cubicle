@@ -1,0 +1,35 @@
+{
+  "Sandbox": "sbx-9cb83cea",
+  "Verdict": "VERIFIED",
+  "Reasons": null,
+  "Checks": [
+    {
+      "Seq": 5,
+      "Command": "cd /tmp/billing \u0026\u0026 python3 -m unittest",
+      "ExitCode": 0,
+      "End": "2026-12-04T08:33:38.326688693Z",
+      "Stale": false,
+      "Masked": false
+    }
+  ],
+  "Files": [
+    "/tmp/billing/invoice.py",
+    "/tmp/billing/test_invoice.py"
+  ],
+  "LastWrite": "2026-12-04T08:33:37.808976888Z",
+  "Execs": 2,
+  "Events": 8,
+  "Start": "2026-12-04T08:33:35.898215385Z",
+  "End": "2026-12-04T08:33:38.468227603Z",
+  "Claim": "",
+  "Network": {
+    "Mode": "",
+    "KX": null,
+    "Classical": null,
+    "Allowed": null,
+    "Learned": null,
+    "Blocked": null
+  },
+  "Secrets": null,
+  "ConfigEdits": null
+}

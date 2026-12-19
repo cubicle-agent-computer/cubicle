@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cubicle-agent-computer/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/binding"
 )
 
 const (
@@ -76,7 +77,8 @@ type Acceptance struct {
 	Tree      string // digest of the work dir the checks ran against
 	TreeAfter string
 	Results   []audit.CheckResult
-	Stale     bool // files changed after acceptance ran
+	Stale     bool             // files changed after acceptance ran
+	Subject   *binding.Subject `json:",omitempty"` // the revision this run is bound to; nil = unbound
 }
 
 // SecretUse is one granted secret. The agent only ever held the placeholder.
@@ -179,7 +181,7 @@ func Build(evs []audit.Event, claim string) Receipt {
 			r.Network.Mode = e.Mode
 			grants = e.Secrets
 		case "acceptance":
-			r.Acceptance = &Acceptance{At: e.Time, Manifest: e.Manifest, Version: e.Version, Tree: e.Tree, TreeAfter: e.TreeAfter, Results: e.Results}
+			r.Acceptance = &Acceptance{At: e.Time, Manifest: e.Manifest, Version: e.Version, Tree: e.Tree, TreeAfter: e.TreeAfter, Results: e.Results, Subject: e.Subject}
 		case "revoke":
 			r.Revoke = &Revoke{At: e.Time, NetworkMs: e.DurationMs, KillMs: e.RevokeKillMs, Closed: e.Closed}
 		case "network":
@@ -419,6 +421,10 @@ func (r Receipt) Text() string {
 	if a := r.Acceptance; a != nil {
 		fmt.Fprintf(&b, "\nAcceptance (customer manifest v%d, sha256 %.12s, run by Cubicle on tree %.12s at %s)\n",
 			a.Version, a.Manifest, a.Tree, a.At.Format("15:04:05"))
+		if sj := a.Subject; sj != nil {
+			fmt.Fprintf(&b, "  revision repo %s · PR #%d · head %s · git tree %.12s · files %.12s · review %s\n",
+				sj.RepoID, sj.PR, sj.Head, sj.GitTree, sj.FilesSHA256, sj.ReviewID)
+		}
 		for _, c := range a.Results {
 			fmt.Fprintf(&b, "  exit %-3d %-20s %s\n", c.ExitCode, c.Name, c.Command)
 		}

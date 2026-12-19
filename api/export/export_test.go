@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cubicle-agent-computer/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/binding"
 )
 
 func TestRedactLeaksNothing(t *testing.T) {
@@ -37,5 +38,19 @@ func TestRedactLeaksNothing(t *testing.T) {
 	}
 	if len(x.Reasons) == 0 || x.Reasons[0] != "no_checks" {
 		t.Errorf("reasons should be categories: %v", x.Reasons)
+	}
+}
+
+// A bound review names a private repository and revision: none of it is exported.
+func TestRedactDropsSubject(t *testing.T) {
+	head := "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c"
+	evs := []audit.Event{{Type: "acceptance", Manifest: "m", Results: []audit.CheckResult{{Name: "c"}},
+		Subject: &binding.Subject{Format: binding.Format, RepoID: "98765432", PR: 7, Head: head, GitTree: head,
+			FilesSHA256: strings.Repeat("e", 64), ReviewID: "c0ffeec0ffeec0ffeec0ffeec0ffeec0"}}}
+	b, _ := json.Marshal(Redact(evs, []byte("k")))
+	for _, s := range []string{"98765432", head, strings.Repeat("e", 64), "c0ffee", "cubicle.pr"} {
+		if strings.Contains(string(b), s) {
+			t.Errorf("export leaks %q: %s", s, b)
+		}
 	}
 }

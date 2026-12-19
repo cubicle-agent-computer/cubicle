@@ -1,6 +1,6 @@
 # 006: Verify a pull request, not a sample
 
-14 Dec 2026 · Proposed
+14 Dec 2026 · Proposed · subject added 15 Dec 2026
 
 ## Problem
 The receipt workflow signs `testdata/receipts/verified.jsonl` with a throwaway key, verifies it and posts it on every pull request as a green "VERIFIED" comment. On PR 36 that comment shows sandbox `sbx-9cb83cea`, which is the fixture, not a run of the PR's code. A reviewer can read it as evidence about the PR. It is not: it proves only that the Action can verify a sample.
@@ -33,6 +33,41 @@ From the local Python and Git example (`Cubicle-Demo-Fixture.py`, run on 14 Dec 
 | B · corrected | pass | pass | pass, with a fresh proof for B |
 | C · README only | pass | pass | reject B's proof for C |
 | D · empty commit | pass | pass | reject C's proof for D (same tree, new commit) |
+
+## Review subject (P2)
+`api/binding` holds the subject. It imports neither `audit` nor `receipt`, and both carry it as an optional `Subject` pointer on the acceptance event and on `Acceptance`, omitted when nil.
+
+```json
+{"format":"cubicle.pr/v1","repo_id":"12345678","pr":42,
+ "head":"1111111111111111111111111111111111111111","git_tree":"2222222222222222222222222222222222222222",
+ "files_sha256":"f20beaa7a501e2db9742472ba9b3bbb4c95913a6046239bc6730120df15488d1",
+ "review_id":"1234567890abcdef1234567890abcdef"}
+```
+
+- **Fields.** `repo_id` is the immutable base repository ID as a decimal string. `pr` is positive. `head` and `git_tree` are full lowercase SHA-1 Git IDs; abbreviated, uppercase, all-zero and SHA-256 IDs are refused for this pilot. `files_sha256` is the `cubicle-files-v1` digest. `review_id` is 128 random bits in hex, new for every requested run (`binding.NewReviewID`). Unknown, duplicate or differently-cased fields and trailing data are refused (`binding.ParseSubject`; vectors in `testdata/binding/subject/`).
+- **Policy.** The subject doesn't name the policy. The existing `Acceptance.Manifest` (sha256 of the policy file bytes) binds it, so the PR or review ID never changes the policy fingerprint and two runs of one policy stay comparable.
+- **Trust.** An authorized reviewer resolves the Git metadata (repository, PR, head, tree). Cubicle independently measures the files it receives (`files_sha256`). Whoever consumes the receipt checks both again against values it obtained itself and never takes its expectations from the receipt.
+- **Same content, new commit.** A new commit with identical files (same tree, same digest) is a new subject. Strict review needs fresh evidence for it (row D above).
+- **Snapshot.** `binding.ExportGit` reads a commit from a Git object store, never a working copy: `rev-parse`, `ls-tree -r -z`, `cat-file -s` and `cat-file blob` as argv arrays, with replacement objects, global config, prompts and every transport off (`protocol.allow=never`), so a partial clone fails instead of fetching. It accepts regular `100644` blobs only and stops at the first symlink, executable, submodule, LFS pointer, unsafe or case-colliding path, or a file, count or size over the pilot limits (128 files, 512 KiB each, 4 MiB total), before any content is read where possible. Each blob's bytes are checked against its object ID.
+- **Signing.** The subject sits inside the signed v2 payload, so changing any of its fields breaks both signatures, and removing it does too. `receipt.VerifyStrict` requires both public keys, a v2 payload listing both algorithms and a valid bound subject. A validly signed receipt without one returns `ErrUnbound` ("signature verified · revision unbound") along with its readable receipt. `Verify` is unchanged. Comparing the subject with the reviewer's own values is P3.
+
+### Compatibility matrix (P2)
+
+| Input | `Verify` | `VerifyStrict` | Evidence |
+|---|---|---|---|
+| v0.22.0 audit logs (`verified`, `stale-green`, `legacy-acceptance`) | n/a; chain and hashes verify unchanged | n/a | `TestHistoricalLogsKeepTheirHashes` |
+| Receipt JSON built from those logs | identical bytes to v0.22.0 output | n/a | `TestGoldenReceipts`, `testdata/receipts/golden/` |
+| v2 dual-signed by v0.22.0, no subject | passes, same receipt | readable, `ErrUnbound` | `TestLegacySignedEnvelopes`, `testdata/receipts/legacy-signed/` |
+| v2 ECDSA-only by v0.22.0 | passes with the ECDSA key alone; fails when the ML-DSA key is held | signature failure | same |
+| v2 dual-signed, bound | passes | passes | `TestBoundSubjectIsSigned` |
+| Bound, any subject field changed or subject removed | signature failure | signature failure | same |
+| Bound, ECDSA-only, or wrong ML-DSA key | as today | signature failure | `TestVerifyStrictRequirements` |
+| Bound with an invalid subject, or no acceptance | as today | `ErrUnbound` | same |
+| v1 (ECDSA only), bound or not | passes with the ECDSA key alone; fails when the ML-DSA key is held | signature failure | `TestV1Receipt` |
+| Bound run through `Record`, restart, `Read`, `Build`, `Sign` | passes | passes, subject and manifest intact | `TestBoundPathEndToEnd` |
+| Redacted export of a bound log | subject absent | n/a | `TestRedactDropsSubject` |
+
+Expected file digests: golden vector (`a.txt` = `41 0a`, `src/b.bin` = `00 ff`) `79b193e9085d8b4f0e9f42eb40844fbda76ae72c9e532e412694153cc5cd5fce`; `testdata/binding/vector/` `58a8acb9a2b7faa402fa4c5475f838761916978cca94033a63356ee55bc9febe`. Both were computed by `testdata/binding/files_digest.py` (stdlib Python, separate from the Go code).
 
 ## Out of scope
 Signature verification alone stays as it is for existing callers of the Action. Automatic status enforcement, merge queues and hosted storage are separate proposals (see 007).

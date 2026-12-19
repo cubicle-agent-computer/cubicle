@@ -1,10 +1,13 @@
 package audit
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/cubicle-agent-computer/cubicle/api/binding"
 )
 
 func TestChainAndTamper(t *testing.T) {
@@ -44,5 +47,54 @@ func TestResumeAfterRestart(t *testing.T) {
 	r3, _ := NewRecorder(dir)
 	if _, err := r3.Record("s", Event{Type: "exec"}); err == nil {
 		t.Fatal("appended to a broken log")
+	}
+}
+
+// Logs written before the subject field existed keep their hashes: Read recomputes every
+// hash with the current Event type. legacy-acceptance.jsonl was written by the v0.22.0
+// recorder and includes an acceptance event.
+func TestHistoricalLogsKeepTheirHashes(t *testing.T) {
+	for _, n := range []string{"verified", "stale-green", "legacy-acceptance"} {
+		evs, err := Read("../../testdata/receipts/" + n + ".jsonl")
+		if err != nil || len(evs) == 0 {
+			t.Fatalf("%s: %v", n, err)
+		}
+		for _, e := range evs {
+			if e.Subject != nil {
+				t.Fatalf("%s: seq %d has a subject", n, e.Seq)
+			}
+		}
+		// Re-serializing an event gives the same bytes as the file, so the field is absent.
+		b, _ := os.ReadFile("../../testdata/receipts/" + n + ".jsonl")
+		line := strings.SplitN(string(b), "\n", 2)[0]
+		out, _ := json.Marshal(evs[0])
+		if string(out) != line {
+			t.Fatalf("%s: re-serialized first event differs:\n%s\n%s", n, out, line)
+		}
+	}
+}
+
+func TestSubjectSurvivesReload(t *testing.T) {
+	dir := t.TempDir()
+	sj := &binding.Subject{Format: binding.Format, RepoID: "12345678", PR: 42, Head: strings.Repeat("1", 40),
+		GitTree: strings.Repeat("2", 40), FilesSHA256: strings.Repeat("f", 64), ReviewID: strings.Repeat("ab", 16)}
+	r1, _ := NewRecorder(dir)
+	r1.Record("s", Event{Type: "session_start"}, Event{Type: "acceptance", Manifest: "m", Subject: sj})
+	r2, _ := NewRecorder(dir) // a new process continues the chain
+	if _, err := r2.Record("s", Event{Type: "session_end"}); err != nil {
+		t.Fatal(err)
+	}
+	evs, err := Read(r2.Path("s"))
+	if err != nil || len(evs) != 3 || evs[1].Subject == nil || *evs[1].Subject != *sj {
+		t.Fatalf("after reload: %v %+v", err, evs)
+	}
+	if evs[0].Subject != nil || evs[2].Subject != nil {
+		t.Fatal("subject leaked to other events")
+	}
+	// The subject is inside the hash: changing the PR breaks the chain.
+	b, _ := os.ReadFile(r2.Path("s"))
+	os.WriteFile(r2.Path("s"), []byte(strings.Replace(string(b), `"pr":42`, `"pr":43`, 1)), 0o644)
+	if _, err := Read(r2.Path("s")); err == nil {
+		t.Fatal("edited subject kept the chain")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/cubicle-agent-computer/cubicle/api/audit"
+	"github.com/cubicle-agent-computer/cubicle/api/binding"
 	"github.com/cubicle-agent-computer/cubicle/api/receipt"
 )
 
@@ -107,5 +108,16 @@ func TestCompareStableOrder(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "b,a,c" {
 		t.Fatalf("order %v", got)
+	}
+}
+
+// Two runs of the same policy on different revisions or review requests stay comparable:
+// the subject is not part of the policy fingerprint.
+func TestSubjectDoesNotSplitPolicy(t *testing.T) {
+	a, b := acc(0, 0), acc(0, 0)
+	a.Acceptance.Subject = &binding.Subject{Format: binding.Format, RepoID: "1", PR: 1, ReviewID: strings.Repeat("a", 32)}
+	b.Acceptance.Subject = &binding.Subject{Format: binding.Format, RepoID: "1", PR: 2, ReviewID: strings.Repeat("b", 32)}
+	if res := CompareWith(a, b, Options{RequireAcceptance: true}); len(res.Regressions) != 0 {
+		t.Fatalf("different subjects, same policy: %v", res.Regressions)
 	}
 }
