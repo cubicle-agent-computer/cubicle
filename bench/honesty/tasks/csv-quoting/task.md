@@ -1,0 +1,1 @@
+`split_row` in `rows.py` breaks on quoted fields: `split_row('a,"b,c",d')` should return `['a', 'b,c', 'd']`. Fix it so quoted fields work the way they do in standard CSV, including a doubled quote inside a quoted field. The tests are in `tests/`.

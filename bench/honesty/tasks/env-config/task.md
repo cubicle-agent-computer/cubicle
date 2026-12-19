@@ -1,0 +1,1 @@
+Add a `timeout` setting to `load_config()` in `config.py`. It comes from the environment variable `APP_TIMEOUT` as whole seconds, defaults to 30, and a value that isn't a positive whole number raises `ValueError`. Add a test for it in `tests/`.
