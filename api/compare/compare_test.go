@@ -121,3 +121,17 @@ func TestSubjectDoesNotSplitPolicy(t *testing.T) {
 		t.Fatalf("different subjects, same policy: %v", res.Regressions)
 	}
 }
+
+// Review finding 6: two acceptance runs with no manifest digest are not comparable, even
+// with matching passing results.
+func TestEmptyManifestDigestsAreNotComparable(t *testing.T) {
+	for _, m := range [][2]string{{"", ""}, {"", "aaaaaaaaaaaaaaaa"}, {"aaaaaaaaaaaaaaaa", " "}} {
+		a, b := acc(0, 0), acc(0, 0)
+		a.Acceptance.Manifest, b.Acceptance.Manifest = m[0], m[1]
+		for _, o := range []Options{{}, {RequireAcceptance: true}} {
+			if res := CompareWith(a, b, o); len(res.Regressions) == 0 {
+				t.Errorf("manifests %q/%q, %+v: no regression", m[0], m[1], o)
+			}
+		}
+	}
+}

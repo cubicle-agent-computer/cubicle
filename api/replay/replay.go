@@ -44,10 +44,14 @@ func Render(w io.Writer, evs []audit.Event, claim string) error {
 			if e.Actor == "cubicle" {
 				what = "Acceptance check \"" + e.Name + "\" (run by Cubicle)"
 			}
-			if *e.ExitCode != 0 {
+			exit := "?" // optional in the audit type: an exec whose result wasn't recorded
+			if e.ExitCode == nil || *e.ExitCode != 0 {
 				cls = "bad"
 			}
-			rows = append(rows, row{at, "command", what, fmt.Sprintf("$ %s  →  exit %d · %d ms · %d bytes out", e.Command, *e.ExitCode, e.DurationMs, e.StdoutBytes), cls})
+			if e.ExitCode != nil {
+				exit = fmt.Sprint(*e.ExitCode)
+			}
+			rows = append(rows, row{at, "command", what, fmt.Sprintf("$ %s  →  exit %s · %d ms · %d bytes out", e.Command, exit, e.DurationMs, e.StdoutBytes), cls})
 		case "file":
 			if strings.Contains(e.Path, "__pycache__") || strings.HasSuffix(e.Path, ".pyc") {
 				continue

@@ -265,3 +265,56 @@ func TestBoundViews(t *testing.T) {
 		t.Fatalf("json views:\n%s\n%s", uj, bj)
 	}
 }
+
+// Review finding 1: two failed measurements must not look like an unchanged tree.
+func TestUnmeasuredTreeIsNeverVerified(t *testing.T) {
+	acc := func(tree, after string) audit.Event {
+		return audit.Event{Type: "acceptance", Time: t0.Add(5 * time.Second), Manifest: "m", Version: 1, Tree: tree, TreeAfter: after,
+			Results: []audit.CheckResult{{Name: "c", Command: "pytest"}}}
+	}
+	for _, c := range [][2]string{{"unavailable", "unavailable"}, {"", ""}, {"t1", ""}, {"", "t1"}, {"t1", "unavailable"}} {
+		r := Build([]audit.Event{file(1, "a.py"), acc(c[0], c[1])}, "tests pass")
+		if r.Verdict == Verified || !strings.Contains(strings.Join(r.Reasons, "|"), "not measured") {
+			t.Errorf("tree %q/%q: %s %v", c[0], c[1], r.Verdict, r.Reasons)
+		}
+	}
+	// A failing check still reads as a failure, not as a measurement problem.
+	bad := acc("", "")
+	bad.Results[0].ExitCode = 1
+	if r := Build([]audit.Event{bad}, ""); r.Verdict != Flagged {
+		t.Errorf("failed check with unmeasured tree: %s", r.Verdict)
+	}
+}
+
+// Review finding 4: a record with a write gap or an incomplete note is never VERIFIED.
+func TestIncompleteRecordIsNeverVerified(t *testing.T) {
+	ok := audit.Event{Type: "acceptance", Time: t0.Add(5 * time.Second), Manifest: "m", Version: 1, Tree: "t", TreeAfter: "t",
+		Results: []audit.CheckResult{{Name: "c", Command: "pytest"}}}
+	if r := Build([]audit.Event{ok}, ""); r.Verdict != Verified || r.Incomplete != nil {
+		t.Fatalf("control: %s %v", r.Verdict, r.Incomplete)
+	}
+	for _, e := range []audit.Event{
+		{Type: audit.GapType, Size: 2, Time: t0.Add(time.Second)},
+		{Type: "incomplete", Reason: "file list truncated at 5000 files", Time: t0.Add(time.Second)},
+	} {
+		r := Build([]audit.Event{e, ok}, "")
+		if r.Verdict != Unverified || len(r.Incomplete) != 1 || !strings.HasPrefix(r.Reasons[len(r.Reasons)-1], "record incomplete: ") {
+			t.Errorf("%s: %s %v", e.Type, r.Verdict, r.Reasons)
+		}
+		if b, _ := json.Marshal(r); !strings.Contains(string(b), `"Incomplete":[`) {
+			t.Errorf("%s: JSON lacks Incomplete", e.Type)
+		}
+	}
+}
+
+// Review table: a later event with an earlier timestamp must not pull the end back.
+func TestEndNeverMovesBackward(t *testing.T) {
+	check := ex(1, "pytest", 0)
+	check.DurationMs = 3000 // runs 1s..4s
+	acc := audit.Event{Type: "acceptance", Time: t0.Add(2 * time.Second), Manifest: "m", Tree: "t", TreeAfter: "t",
+		Results: []audit.CheckResult{{Name: "c"}}}
+	r := Build([]audit.Event{check, acc}, "")
+	if got := r.End.Sub(r.Start); got != 3*time.Second {
+		t.Fatalf("session length %s, want 3s", got)
+	}
+}
