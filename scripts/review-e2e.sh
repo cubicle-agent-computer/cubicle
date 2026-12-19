@@ -160,6 +160,8 @@ pr_json() { # pr_json HEAD [STATE] [HEAD_REPO_ID]
   printf '{"number":%s,"state":"%s","base":{"ref":"main","repo":{"id":%s,"full_name":"acme/pages"}},"head":{"sha":"%s","repo":{"id":%s}}}' \
     "$PR" "${2:-open}" "$REPO" "$1" "${3:-$REPO}" > "$GH/pr.json"
 }
+# pr.sh refuses its fixture inside Actions; this stage plays a run outside them, so CI can run it too.
+GA=${GITHUB_ACTIONS-unset}; unset GITHUB_ACTIONS
 export GH_REPO=acme/pages CUBICLE_PR_FIXTURE=$GH/pr.json SRC_REPO=$GH/workspace
 P=.github/actions/receipt/pr.sh
 run=0
@@ -240,6 +242,7 @@ refuse "malformed review ID" fetch "$C" "../$RB" "$EV"
 refuse "PR moved before the fetch" fetch "$B" "$RB" "$EV"
 ok "PR workflow: refusals" "closed, fork, other base, moved, evidence on the branch, fixture in Actions"
 unset GH_REPO CUBICLE_PR_FIXTURE SRC_REPO
+[ "$GA" = unset ] || export GITHUB_ACTIONS=$GA
 printf 'A=%s\nB=%s\nC=%s\nD=%s\nRA=%s\nRB=%s\nRC=%s\nREPO=%s\nPR=%s\n' "$A" "$B" "$C" "$D" "$RA" "$RB" "$RC" "$REPO" "$PR" > "$T/ids.env"
 
 gone "the run"
