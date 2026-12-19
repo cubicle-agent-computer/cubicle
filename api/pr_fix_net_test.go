@@ -205,3 +205,20 @@ func TestPRConcurrentReadsAndClose(t *testing.T) {
 		t.Fatal("no single session_end")
 	}
 }
+
+// #42 review: the cursor is seeded with the proxy run at registration, so a restart before
+// the first read is seen even when the new proxy has no events at all.
+func TestPRRestartBeforeFirstRead(t *testing.T) {
+	s, do := testServer(t, &fake{})
+	p := &fakeProxy{}
+	s.egress = p.start(t)
+	p.set("b1")
+	id := create(t, do)
+	if s.netCur[id] != (NetCursor{Boot: "b1"}) {
+		t.Fatalf("cursor after registration: %+v", s.netCur[id])
+	}
+	p.set("b2") // restarted: whatever b1 blocked is gone, and b2 has nothing
+	if r := receiptOf(t, do, id); r.Verdict == receipt.Verified || len(r.Incomplete) != 1 || !strings.Contains(r.Incomplete[0], "restarted") {
+		t.Fatalf("restart before the first read: %s %v", r.Verdict, r.Incomplete)
+	}
+}

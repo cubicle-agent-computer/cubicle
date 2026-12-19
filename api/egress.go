@@ -99,8 +99,13 @@ func (e *Egress) Boot(ctx context.Context) (string, error) {
 	return string(b[:n]), nil
 }
 
-func (e *Egress) Register(ctx context.Context, ip string, p EgressPolicy) error {
-	return e.do(ctx, "PUT", "/v1/sandboxes/"+ip, p, nil)
+// Register returns the boot id of the proxy run that holds the policy ("" if it doesn't say).
+func (e *Egress) Register(ctx context.Context, ip string, p EgressPolicy) (string, error) {
+	h, err := e.doH(ctx, "PUT", "/v1/sandboxes/"+ip, p, nil)
+	if err != nil {
+		return "", err
+	}
+	return h.Get("X-Cubicle-Boot"), nil
 }
 
 // Revoke cuts the sandbox's network: policy removed, live connections closed.
