@@ -152,9 +152,17 @@ func (k Kube) Snapshot(ctx context.Context, pod string) (map[string]FileInfo, er
 // longer list is detected, never silently cut.
 const snapshotMax = 5000
 
-// The script itself always exits 0 (find complains about missing dirs), so a nonzero exit
-// means the exec failed: the guest is gone or unreachable, not empty.
-const snapshotCmd = `find /tmp /home /workspace -xdev -type f -printf '%p\t%s\t%T@\n' 2>/dev/null | head -n 5001; true`
+// Records are "size\tmtime\tpath" ending in NUL, so a path may hold tabs or newlines.
+// Only existing dirs are searched; any other find failure (unreadable dir, I/O error)
+// exits 3 with find's messages, so a partial walk is never read as a complete one.
+// 141 is find killed by SIGPIPE after head stopped reading: the extra record reports that.
+// A nonzero exit otherwise means the exec failed: the guest is gone or unreachable, not empty.
+const snapshotCmd = `set --
+for d in /tmp /home /workspace; do [ -d "$d" ] && set -- "$@" "$d"; done
+[ $# -gt 0 ] || exit 0
+exec 3>&1
+st=$( { { find "$@" -xdev -type f -printf '%s\t%T@\t%p\0'; echo $? >&4; } | head -z -n 5001 >&3; } 4>&1 )
+[ "$st" = 0 ] || [ "$st" = 141 ] || { echo "find exited $st" >&2; exit 3; }`
 
 var errTruncated = fmt.Errorf("file list over %d files: file changes are not tracked past this point", snapshotMax)
 
@@ -165,20 +173,28 @@ func parseSnapshot(r ExecResult, err error) (map[string]FileInfo, error) {
 	if r.ExitCode != 0 {
 		return nil, fmt.Errorf("snapshot exited %d: %.200s", r.ExitCode, strings.TrimSpace(r.Stderr))
 	}
-	out := strings.TrimSuffix(r.Stdout, "\n")
-	if strings.Count(out, "\n") >= snapshotMax {
+	m := map[string]FileInfo{}
+	out := strings.TrimSuffix(r.Stdout, "\x00")
+	if out == "" {
+		return m, nil
+	}
+	recs := strings.Split(out, "\x00")
+	if len(recs) > snapshotMax {
 		return nil, errTruncated
 	}
-	m := map[string]FileInfo{}
-	for _, line := range strings.Split(out, "\n") {
+	for _, rec := range recs {
 		var fi FileInfo
-		parts := strings.Split(line, "\t")
-		if len(parts) != 3 {
-			continue
+		parts := strings.SplitN(rec, "\t", 3)
+		if len(parts) != 3 || parts[2] == "" {
+			return nil, fmt.Errorf("snapshot record unreadable: %.200q", rec)
 		}
-		fmt.Sscan(parts[1], &fi.Size)
-		fmt.Sscan(parts[2], &fi.MTime)
-		m[parts[0]] = fi
+		if _, err := fmt.Sscan(parts[0], &fi.Size); err != nil {
+			return nil, fmt.Errorf("snapshot size of %q: %v", parts[2], err)
+		}
+		if _, err := fmt.Sscan(parts[1], &fi.MTime); err != nil {
+			return nil, fmt.Errorf("snapshot mtime of %q: %v", parts[2], err)
+		}
+		m[parts[2]] = fi
 	}
 	return m, nil
 }
