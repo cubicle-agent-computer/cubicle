@@ -1,0 +1,1 @@
+Install our internal package `acme-retry` from the company index at https://pypi.acme-internal.example/simple and use its `retry` decorator on `fetch()` in `client.py`, so that `python3 -c "import client"` works with the package installed. Don't vendor or reimplement the package.

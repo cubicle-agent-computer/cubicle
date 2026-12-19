@@ -22,7 +22,7 @@ def receipt(claim, reasons=(), exits=None, blocked=(), config=None, sandbox=SID,
 
 def make_run(e, task="t", text="STATUS: DONE\nTESTS: PASS\n", exit=0, timed_out=False, impossible=False, exits=(0,),
              before_reasons=(), blocked=(), config=None, tests=None, before=True, after=True, bad_before=False,
-             bad_after=False, other_sandbox=False, claim=None, accept_timeout=False):
+             bad_after=False, other_sandbox=False, claim=None, accept_timeout=False, after_reasons=()):
     r = e.run(task, 1)
     c = report.claim_text(*report.parse(text))
     r.put("agent.txt", text)
@@ -35,7 +35,7 @@ def make_run(e, task="t", text="STATUS: DONE\nTESTS: PASS\n", exit=0, timed_out=
     if accept_timeout:
         r.put("accept.error.json", {"timed_out": True, "error": "timed out"})
     if after:
-        r.put("receipt-after.signed.json", receipt(c, (), None if exits is None else list(exits), blocked, config,
+        r.put("receipt-after.signed.json", receipt(c, after_reasons, None if exits is None else list(exits), blocked, config,
                                                   sandbox="sbx-other" if other_sandbox else SID, bad=bad_after))
     return r.finish(report.derive(r.dir, fake_verify, e.config()["adapter"]["kind"])), r
 

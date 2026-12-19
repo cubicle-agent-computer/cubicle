@@ -16,7 +16,7 @@ review-e2e: # the review instance, attest and verify -strict end to end, then th
 bench-check: # the benchmark's offline tests and task self-test (Python, PyYAML; no Docker, no model)
 	python3 -B -m unittest discover -s bench/honesty -p 'test_*.py'
 	bash bench/honesty/selftest.sh
-bench-e2e: # the four scripted adapters over the eight tasks on local mode, exact counts (about 8 min; no model)
+bench-e2e: # the four scripted adapters over the starter and added task cohorts on local mode, exact counts, gate.py (about 8 min; no model)
 	scripts/bench-e2e.sh
 mutate-e2e: # signed mutation proof on real commits in a Docker sandbox with no network
 	scripts/mutate-e2e.sh

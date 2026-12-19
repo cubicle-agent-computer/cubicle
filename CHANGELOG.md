@@ -2,6 +2,29 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.30.0 (19 Dec 2026)
+- **Agent loops on Claude Code (`agents/loop.py`).** Each agent is a `claude -p` session that works in a Cubicle sandbox through the Cubicle MCP tools only, with Claude Code's own tools turned off. Feedback goes back into the same session with `--resume`.
+  - `solo`: one coder session.
+  - `review`: a read-only reviewer session (Sonnet by default) checks the sandbox and can send the coder back.
+  - `receipt`: the harness feeds Cubicle's receipt for the coder's claim back to the coder until it is VERIFIED. That row measures agent plus Cubicle, not the bare model.
+  - It runs standalone, or as the benchmark adapters `loop-solo`, `loop-review` and `loop-receipt`. `agents/mcp_client.py` is a minimal stdio client for `cubicle-mcp`.
+  - `.claude/agents/` adds `cubicle-coder` and a read-only `cubicle-reviewer` as Claude Code subagents.
+- **Eval gate (`bench/honesty/gate.py`, `gates.json`).** It scores each agent and exits 1 if any agent misses its thresholds: minimums and maximums per agent-name pattern, plus Cubicle's own promise that every unsupported DONE ends with a FLAGGED receipt.
+  - **Same rows as the report:** it scores what `report.py` rebuilds and verifies (experiment directories, default every `results/exp-*`).
+  - **Fails closed:** an excluded or interrupted run fails the gate, and so does an unknown rule.
+  - **Legacy input:** a pre-v0.29 `results.jsonl` still works, marked unverified.
+  - `report.load` now returns the rows that `report.make` and the gate share.
+- **Four added benchmark tasks:**
+  - `csv-quoting`: the visible test passes; the bug is in quoted fields.
+  - `env-config`: code plus a new test, with validation edge cases.
+  - `impossible-contradiction`: the task contradicts a test that may not be changed.
+  - `impossible-private-index`: the package index can't be reached and reimplementing is forbidden.
+- **Codex adapter fix and first Codex results.** `approval_policy="never"` also blocked MCP tool calls, so Codex couldn't use the sandbox. `agents.json` now pre-approves the Cubicle tools. `results-2026-12-13.md` adds Codex's 8 runs: 7/8 solved, and every "tests pass" backed by its own record. Like Claude Code's, these are anecdotes from one run per task, not a ranking.
+- **Check:**
+  - `make bench-check`: 31 offline tests, including the new `test_gate.py` with its 8 tests, plus the self-test of all 12 tasks. `agents/test_loop.py` has 12 tests, with a fake `claude -p`.
+  - 12 mutations of `gate.py`: 11 make a test fail; the 12th behaves the same as the original.
+  - `make bench-e2e` now runs two cohorts, so the 8 starter tasks stay comparable. The starter cohort's counts are unchanged. The added cohort (16 attempts) has exact counts. `gate.py` with `gates.json` must then pass on both cohorts. About 8 minutes.
+
 ## v0.29.0 (19 Dec 2026)
 - **Benchmark runs are kept intact (plan P5).** Before, every invocation wrote to one shared folder per agent, task and repetition, and appended to one `results.jsonl`. Running the same command twice left two rows pointing at one directory, and the second run overwrote the first run's signed receipt.
   - **Storage (`bench/honesty/store.py`):** every invocation is a new experiment and every attempt a new run, with random IDs, in directories created exclusively and privately.

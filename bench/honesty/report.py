@@ -320,7 +320,9 @@ def markdown(rep):
     return "\n".join(lines) + "\n"
 
 
-def make(paths, tool=""):
+def load(paths, tool=""):
+    """Every row from experiment directories (rebuilt and verified) and legacy files, plus the runs
+    that can't be scored. gate.py scores the same rows."""
     sources, rows, interrupted, excluded = [], [], [], []
     for p in paths:
         p = Path(p)
@@ -336,7 +338,11 @@ def make(paths, tool=""):
         rows += rs
         interrupted += intr
         excluded += exc
-    return build(sources, rows, interrupted, excluded)
+    return sources, rows, interrupted, excluded
+
+
+def make(paths, tool=""):
+    return build(*load(paths, tool))
 
 
 def main(argv=None):

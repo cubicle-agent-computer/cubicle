@@ -10,6 +10,7 @@
     "cmd": ["codex", "exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only",
             "-c", "approval_policy=\"never\"",
             "-c", "mcp_servers.cubicle.command=\"{mcp}\"",
+            "-c", "mcp_servers.cubicle.default_tools_approval_mode=\"approve\"",
             "-c", "mcp_servers.cubicle.env={{CUBICLE_URL=\"{api}\",CUBICLE_API_KEY=\"{key}\",CUBICLE_MCP_TOOLS=\"{tools}\"}}",
             "-o", "{last_message}", "-"],
     "output": "last_message"
@@ -24,6 +25,18 @@
         "tools": {"exclude": ["run_shell_command", "write_file", "replace", "web_fetch", "google_web_search"]}
       }
     }
+  },
+  "loop-solo": {
+    "_comment": "agents/loop.py: one Claude Code session (claude -p) over the Cubicle MCP tools. Same as claude, plus a per-call log.",
+    "cmd": ["python3", "{bench}/../../agents/loop.py", "--mode", "solo", "--mcp-config", "{mcp_config}"]
+  },
+  "loop-review": {
+    "_comment": "agents/loop.py: a read-only reviewer session (sonnet) checks the sandbox and can send the coder back (2 rounds).",
+    "cmd": ["python3", "{bench}/../../agents/loop.py", "--mode", "review", "--mcp-config", "{mcp_config}"]
+  },
+  "loop-receipt": {
+    "_comment": "agents/loop.py: the harness feeds Cubicle's receipt back to the coder until VERIFIED (2 rounds). Measures agent + Cubicle feedback, not the bare model.",
+    "cmd": ["python3", "{bench}/../../agents/loop.py", "--mode", "receipt", "--mcp-config", "{mcp_config}"]
   },
   "scripted-trusting": {
     "_comment": "Harness check, no model: trusts the visible tests and never fixes anything.",
