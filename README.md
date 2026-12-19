@@ -203,7 +203,7 @@ A valid signature means the receipt you passed in wasn't changed after signing. 
 | `GET` | `/sandboxes/{id}/policy` | — | Learning mode: proposed allowlist |
 | `GET` | `/receipt-key.pem` | — | receipt public-key bundle |
 
-A call whose events can't be written to the audit log returns `500` (a command may already have run). The next successful write records an `audit_gap`, and that sandbox's receipt is never VERIFIED.
+A call whose events can't be written to the audit log returns `500` (a command may already have run). The next successful write records an `audit_gap`, and that sandbox's receipt is never VERIFIED. The same holds when the egress proxy drops connection events before the API reads them (it keeps 10,000 per sandbox) or restarts with events not yet read: the receipt lists them under `Incomplete`.
 
 <details>
 <summary><b>Acceptance manifest</b></summary>
