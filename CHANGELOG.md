@@ -2,6 +2,13 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.22.0 (14 Dec 2026)
+- **The sample receipt no longer looks like a review of the PR.** The receipt workflow signed a fixture with a throwaway key and posted it on every pull request as a green "VERIFIED" comment, which reviewers could read as evidence about the PR's code (on PR 36 it showed the fixture's sandbox, `sbx-9cb83cea`). The workflow is now a self-test: the positive step is "Verifier self-test on sample receipt", no step comments, the job no longer has `pull-requests: write`, and the job summary marks each receipt "Sample data · Action self-test". The job name (`receipt`) and its three assertions are unchanged. Existing comments are left as they are.
+- **Action input `summary-label`** adds a line above the receipt in the job summary. Empty by default, so existing callers see no change.
+- **`compare` refuses incomplete evidence.** Check results are paired by name. A check missing from either run, a duplicate name, a different manifest, or a manifest on only one run now counts as a regression (exit 1), instead of being skipped or shown as a note. Two runs with no manifest are labelled *observational*. The new `-require-acceptance` flag fails that case too and is meant for release decisions. "No regressions" now says when the candidate itself isn't `VERIFIED`. A manifest digest shorter than 12 characters no longer panics.
+- **Decision record 006**: verify a pull request, not a sample.
+- **Check:** `go test ./compare -count=1` (18 tests, including same manifest, changed manifest, acceptance on one side only, none on either side with and without `-require-acceptance`, missing, added and duplicate names, recovery, both failing, and stable row order). `TestLostCheckBlocksRelease`: a baseline with two passing checks can't compare clean against a candidate missing one. `make unit` passes. Both workflow files parse as YAML. Not run: `make check` and `make local-e2e` (Docker was not running), and the workflow itself, which runs on this PR.
+
 ## v0.21.1 (14 Dec 2026)
 - **README shows a receipt near the top.** The "Why Cubicle" section now includes an UNVERIFIED (stale green) receipt, so readers see what one looks like before the feature list. Suggested by a reader who had to imagine one from the description.
 - **Check:** the block in the README is the text section of the output of `receipt sign` and `receipt verify -pub … -format markdown` run on `testdata/receipts/stale-green.jsonl`, which prints `UNVERIFIED` and exits 1, matching the receipt workflow's stale-green step. Documentation only; no code changed.

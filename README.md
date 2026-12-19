@@ -181,7 +181,9 @@ await sbx.destroy();
 
 ### Gate pull requests on the receipt
 
-The [receipt Action](.github/actions/receipt/action.yml) verifies a signed receipt against your pinned public key, posts it as a PR comment (updated in place), and fails the check unless the verdict is `VERIFIED`. See [receipt-action.yml](.github/workflows/receipt-action.yml) for a working example.
+The [receipt Action](.github/actions/receipt/action.yml) verifies a signed receipt against your pinned public key, posts it as a PR comment (updated in place), and fails the check unless the verdict is `VERIFIED`. See [receipt-action.yml](.github/workflows/receipt-action.yml) for a working example: it is a self-test on sample receipts, so it posts nothing on the PR.
+
+A valid signature means the receipt you passed in wasn't changed after signing. It does not say which commit was tested, under which policy, or for which review. Checking that a receipt belongs to the exact revision under review needs those as separate inputs; that strict mode is planned (see [decision 006](docs/decisions/006-pr-verification.md)).
 
 ## Control API
 

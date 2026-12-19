@@ -1,10 +1,10 @@
-# Tests the receipt Action on every PR: a signed VERIFIED fixture passes and is posted as a
-# comment; a stale-green fixture and a tampered receipt both fail the gate.
+# Self-test of the receipt Action on sample data, on every PR: a signed VERIFIED fixture passes,
+# a stale-green fixture and a tampered receipt both fail the gate. None of these receipts is about
+# the PR's code, so nothing is posted on the PR (see docs/decisions/006-pr-verification.md).
 name: receipt-action
 on: pull_request
 permissions:
   contents: read
-  pull-requests: write
 jobs:
   receipt:
     runs-on: ubuntu-latest
@@ -20,20 +20,20 @@ jobs:
           go run ./cmd/receipt sign $K ../testdata/receipts/stale-green.jsonl > "$RUNNER_TEMP/stale.json"
           go run ./cmd/receipt pubkey $K > "$RUNNER_TEMP/pub.pem"   # P-384 + ML-DSA-65 bundle
           sed 's/"payload":"ey/"payload":"ez/' "$RUNNER_TEMP/verified.json" > "$RUNNER_TEMP/tampered.json"
-      - name: VERIFIED receipt passes and is posted
+      - name: Verifier self-test on sample receipt
         id: ok
         uses: ./.github/actions/receipt
-        with: {receipt: "${{ runner.temp }}/verified.json", public-key: "${{ runner.temp }}/pub.pem"}
+        with: {receipt: "${{ runner.temp }}/verified.json", public-key: "${{ runner.temp }}/pub.pem", comment: "false", summary-label: "Sample data · Action self-test"}
       - name: Stale green fails the gate
         id: stale
         continue-on-error: true
         uses: ./.github/actions/receipt
-        with: {receipt: "${{ runner.temp }}/stale.json", public-key: "${{ runner.temp }}/pub.pem", comment: "false"}
+        with: {receipt: "${{ runner.temp }}/stale.json", public-key: "${{ runner.temp }}/pub.pem", comment: "false", summary-label: "Sample data · Action self-test"}
       - name: Tampered receipt fails the signature check
         id: tampered
         continue-on-error: true
         uses: ./.github/actions/receipt
-        with: {receipt: "${{ runner.temp }}/tampered.json", public-key: "${{ runner.temp }}/pub.pem", comment: "false"}
+        with: {receipt: "${{ runner.temp }}/tampered.json", public-key: "${{ runner.temp }}/pub.pem", comment: "false", summary-label: "Sample data · Action self-test"}
       - name: Assert outcomes
         run: |
           test "${{ steps.ok.outputs.verdict }}" = VERIFIED
