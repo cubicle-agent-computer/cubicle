@@ -118,8 +118,14 @@ export class Sandbox {
   }
 
   async receipt(opts: { claim?: string } = {}): Promise<Receipt> {
-    const d = await (await this.client.call("GET", this.p("/receipt"), undefined, { claim: opts.claim })).json();
-    const text = await (await this.client.call("GET", this.p("/receipt"), undefined, { claim: opts.claim, format: "text" })).text();
+    // One request: verdict and text come from the same read of the audit log.
+    const b = await (await this.client.call("GET", this.p("/receipt"), undefined, { claim: opts.claim, format: "bundle" })).json();
+    let d = b.receipt, text: string = b.text;
+    if (d === undefined) {
+      // An API older than v0.25.1 answers with the plain receipt.
+      d = b;
+      text = await (await this.client.call("GET", this.p("/receipt"), undefined, { claim: opts.claim, format: "text" })).text();
+    }
     return { verdict: d.Verdict, reasons: d.Reasons ?? [], text, data: d };
   }
 

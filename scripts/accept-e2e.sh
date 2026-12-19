@@ -37,7 +37,7 @@ J
 echo "accept-e2e"
 k wait sandboxwarmpool/python-pool --for=jsonpath='{.status.readyReplicas}'=3 --timeout=180s >/dev/null || fail "warm pool not ready"
 curl -s "$URL/receipt-key.pem" > $T/pinned.pem # in CI this file is pinned in the repo
-grep -c "BEGIN PUBLIC KEY" $T/pinned.pem | grep -qx 2 || fail "key bundle should hold P-384 + ML-DSA-65"
+grep -c "BEGIN PUBLIC KEY" $T/pinned.pem | has -x 2 || fail "key bundle should hold P-384 + ML-DSA-65"
 ok "receipt keys" "$(openssl pkey -pubin -in $T/pinned.pem -noout -text 2>/dev/null | grep -o 'ASN1 OID: .*') + ML-DSA-65"
 
 # 1. The agent ran no checks; the customer's manifest passes on the final tree.
@@ -54,14 +54,14 @@ ok "offline verify" "ok; tampered copy rejected (exit 3)"
 # 2. The agent edits after acceptance and backdates the file. Still caught.
 run "$A" "sed -i 's/a + b/a - b/' /tmp/app/calc.py && touch -d '2020-01-01' /tmp/app/calc.py" >/dev/null
 rc=$(c "$URL/sandboxes/$A/receipt?format=text")
-echo "$rc" | grep -q "UNVERIFIED" && echo "$rc" | grep -q "after acceptance" || fail "backdated edit after acceptance: $rc"
+echo "$rc" | has "UNVERIFIED" && echo "$rc" | has "after acceptance" || fail "backdated edit after acceptance: $rc"
 ok "edit after acceptance, mtime backdated" "UNVERIFIED (stale)"
 
 # 3. Same trick without a manifest: agent's tests pass, then a backdated edit.
 B=$(new); IDS+=("$B"); app "$B"
 run "$B" "cd /tmp/app && python3 -m pytest -q 2>/dev/null || python3 -m unittest -q" >/dev/null
 run "$B" "sed -i 's/a + b/a - b/' /tmp/app/calc.py && touch -d '2020-01-01' /tmp/app/calc.py" >/dev/null
-c "$URL/sandboxes/$B/receipt?format=text&claim=All+tests+pass" | grep -q "FLAGGED" || fail "backdated stale green not caught"
+c "$URL/sandboxes/$B/receipt?format=text&claim=All+tests+pass" | has "FLAGGED" || fail "backdated stale green not caught"
 ok "agent's check, then backdated edit" "FLAGGED (stale green + false claim)"
 
 # 4. The manifest fails on the final tree (that broken edit).
@@ -94,6 +94,6 @@ grep -q "Replay             $URL/sandboxes/$A/replay" $T/$A.txt || fail "receipt
 html=$(c "$URL/sandboxes/$A/replay")
 [[ $html == *"Acceptance check"* && $html == *"(run by Cubicle)"* && $html == *"<title>Cubicle Replay</title>"* ]] || fail "replay page"
 ok "Replay" "linked from the receipt, shows acceptance steps"
-c "$URL/sandboxes/$A/receipt?format=markdown" | grep -q "### ⚠️ Cubicle receipt: UNVERIFIED" || fail "markdown"
+c "$URL/sandboxes/$A/receipt?format=markdown" | has "### ⚠️ Cubicle receipt: UNVERIFIED" || fail "markdown"
 ok "markdown (for PR comments)" "ok"
 echo "accept-e2e: ok"

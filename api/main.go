@@ -711,7 +711,8 @@ func (s *Server) build(id, claim string) (receipt.Receipt, []audit.Event, error)
 }
 
 // receipt works after destroy too: it reads the sandbox's audit log, not the pod.
-// format: json (default), text, markdown, or signed (a DSSE envelope).
+// format: json (default), text, markdown, signed (a DSSE envelope), or bundle (the JSON
+// and its text, from one read of the log, so the two always agree).
 func (s *Server) receipt(w http.ResponseWriter, r *http.Request) {
 	rc, _, err := s.build(r.PathValue("id"), r.URL.Query().Get("claim"))
 	if err != nil {
@@ -734,6 +735,8 @@ func (s *Server) sendReceipt(w http.ResponseWriter, format string, rc receipt.Re
 		} else {
 			w.Write([]byte(rc.Markdown()))
 		}
+	case "bundle":
+		reply(w, http.StatusOK, map[string]any{"receipt": rc, "text": rc.Text()})
 	case "signed":
 		env, err := receipt.Sign(rc, s.signer)
 		if err != nil {

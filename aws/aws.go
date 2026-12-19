@@ -111,7 +111,10 @@ func (c *Config) assumeRoleWithWebIdentity(ctx context.Context, role, token stri
 		return Credentials{}, err
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return Credentials{}, fmt.Errorf("sts: reading response: %w", err)
+	}
 	if resp.StatusCode != 200 {
 		return Credentials{}, fmt.Errorf("sts: %s: %s", resp.Status, b)
 	}
@@ -241,7 +244,10 @@ func (c *Config) do(ctx context.Context, service, method, rawURL string, body []
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(resp.Body)
+	if err != nil { // a short body (fewer bytes than Content-Length) ends here, not as a result
+		return nil, nil, fmt.Errorf("%s: reading response: %w", service, err)
+	}
 	if resp.StatusCode >= 300 {
 		return b, resp.Header, &Error{Service: service, Status: resp.StatusCode, Body: string(b)}
 	}

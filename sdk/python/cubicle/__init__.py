@@ -121,8 +121,13 @@ class Sandbox:
         return self.client._call("GET", self._p("/files"), query={"path": path}, raw=True)
 
     def receipt(self, claim: str = "") -> Receipt:
-        d = self.client._call("GET", self._p("/receipt"), query={"claim": claim})
-        text = self.client._call("GET", self._p("/receipt"), query={"claim": claim, "format": "text"}, raw=True).decode()
+        # One request: verdict and text come from the same read of the audit log.
+        b = self.client._call("GET", self._p("/receipt"), query={"claim": claim, "format": "bundle"})
+        if "receipt" in b:
+            d, text = b["receipt"], b["text"]
+        else:  # an API older than v0.25.1 answers with the plain receipt
+            d = b
+            text = self.client._call("GET", self._p("/receipt"), query={"claim": claim, "format": "text"}, raw=True).decode()
         return Receipt(d["Verdict"], d.get("Reasons") or [], text, d)
 
     def signed_receipt(self, claim: str = "") -> dict:

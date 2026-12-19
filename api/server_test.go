@@ -386,3 +386,20 @@ func TestReceiptStatusCodes(t *testing.T) {
 		t.Fatalf("missing log: %d", code)
 	}
 }
+
+// Review T7: the bundle's JSON and text come from one build of the receipt.
+func TestReceiptBundle(t *testing.T) {
+	_, do := testServer(t, &fake{})
+	id := create(t, do)
+	code, body := do("GET", "/sandboxes/"+id+"/receipt?format=bundle&claim=All+tests+pass", "")
+	var b struct {
+		Receipt receipt.Receipt
+		Text    string
+	}
+	if err := json.Unmarshal([]byte(body), &b); code != http.StatusOK || err != nil {
+		t.Fatalf("%d %v %s", code, err, body)
+	}
+	if b.Receipt.Sandbox != id || b.Text != b.Receipt.Text() || !strings.Contains(b.Text, string(b.Receipt.Verdict)) {
+		t.Fatalf("bundle disagrees: %s / %q", b.Receipt.Verdict, b.Text)
+	}
+}

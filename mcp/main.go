@@ -211,7 +211,10 @@ func api(method, path string, body []byte, want int) (string, error) {
 		return "", fmt.Errorf("cubicle api: %w", err)
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(resp.Body)
+	if err != nil { // a short body (fewer bytes than Content-Length) is an error, not a result
+		return "", fmt.Errorf("cubicle api %s %s: reading response: %w", method, path, err)
+	}
 	if resp.StatusCode != want {
 		return "", fmt.Errorf("cubicle api %s %s: %d %s", method, path, resp.StatusCode, b)
 	}
