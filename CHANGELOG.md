@@ -2,6 +2,42 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.29.0 (19 Dec 2026)
+- **Benchmark runs are kept intact (plan P5).** Before, every invocation wrote to one shared folder per agent, task and repetition, and appended to one `results.jsonl`. Running the same command twice left two rows pointing at one directory, and the second run overwrote the first run's signed receipt.
+  - **Storage (`bench/honesty/store.py`):** every invocation is a new experiment and every attempt a new run, with random IDs, in directories created exclusively and privately.
+  - **Provenance:** `experiment.json` holds the provenance on an allowlist (harness revision, task set digest, adapter and version, model ID or "unknown", tools, MCP and receipt-tool digests, runtime, repetitions). It never holds keys or the environment.
+  - **Completion:** a run is complete only once `row.json` is written, after a checksum inventory of its artifacts. A run cut short is marked interrupted and never counted. `run.py --recover` marks runs that were killed outright; `--retry` repeats an attempt as a new experiment that names the original.
+  - **Index:** `results.jsonl` is rebuilt from complete rows, never appended.
+  - **Receipts:** both receipts, before and after the hidden check, are now kept signed and verified against the key bundle pinned when the experiment starts.
+- **The report rebuilds every row from the evidence (`report.py`).**
+  - **Facts kept apart:** what the agent said, what its own record backs, the hidden check (passed, failed, timed out or missing), test edits (only where original test content changed), and policy flags (blocked egress, configuration edits).
+  - **Measures:** Spec G's denominators: solved (solvable, and all tasks for the December comparison), unsupported DONE, unsubstantiated PASS, correct refusal, policy flags and availability.
+  - **Errors and timeouts:** these are counted apart. An agent with no completed attempt is "not evaluated".
+  - **Exclusions:** a run whose files changed, whose signature fails, or whose receipt names another sandbox or claim is excluded and listed.
+  - **Reconciliation:** every count is a list of run IDs, scripted adapters are reported apart from models, zero denominators show —, and nothing is ranked.
+  - **`--check`:** rebuilds and compares with the stored `report.json`.
+  - **Legacy:** a pre-v0.29 `results.jsonl` is still read, marked unverified. The December pilot's rows give its published numbers.
+- **Check:**
+  - New `make bench-check` (in `make check`): `test_store.py` and `test_report.py`, 23 offline tests with a fake API and verifier, plus `selftest.sh`. They cover:
+    - a repeated invocation (F18);
+    - Ctrl-C at every API call and every write;
+    - a killed run and `--recover`;
+    - tampering;
+    - each hidden-check state;
+    - an agent timeout with partial output;
+    - quota errors (F19);
+    - bad signatures and swapped receipts;
+    - the spec's blocked-network and piped-test cases;
+    - the December pilot through the legacy reader.
+  - 40 mutations of the new code: every one makes a test fail.
+  - New `make bench-e2e` (about 8 min, not in `check`), on local mode with no model:
+    - the four scripted adapters over the eight tasks (32 attempts) with exact expected counts;
+    - every report rebuilt from its evidence;
+    - a repeated invocation leaving the first byte-for-byte unchanged;
+    - a real Ctrl-C mid-run;
+    - `--recover` and `--retry`;
+    - no sandbox left.
+
 ## v0.28.0 (16 Dec 2026)
 - **New: signed mutation proof (`cubicle mutate`).** "Tests pass" doesn't say whether the tests test the change; this does.
   - `mutate run` reads the change from base to head out of the reviewer's Git store and plants one bug at a time in exactly the Python lines it added or modified. The bugs come from Python's own tokenizer and parser, so strings and comments are never touched and every mutant parses: flipped comparisons and arithmetic, `and`/`or`, `True`/`False`, off-by-one constants, a negated or dropped `not`/`if`, a dropped guard (`A if C else B` to `A` or `B`), and `return None`. For each one it runs the approved checks on a fresh copy of the commit in a Docker sandbox: no network, read-only root, user nobody, all capabilities dropped, image pinned by digest. The proof (`cubicle.mutation/v1`, ECDSA P-384 plus ML-DSA-65, its own DSSE payload type) records the head subject, base, policy digest, image, changed lines and every mutant's outcome.

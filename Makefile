@@ -2,7 +2,7 @@
 export DOCKER_HOST ?= unix:///var/run/docker.sock
 export KUBECONFIG := $(CURDIR)/.cache/kubeconfig
 
-.PHONY: up down api local local-e2e video-local clean video deploy chart-check aws-e2e tf-local incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e review-e2e mutate-e2e install-e2e tf-check unit demo check
+.PHONY: up down api local local-e2e video-local clean video deploy chart-check aws-e2e tf-local incluster-e2e smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e review-e2e mutate-e2e bench-check bench-e2e install-e2e tf-check unit demo check
 up:
 	infra/local/up.sh
 api:
@@ -13,6 +13,11 @@ local-e2e: # local mode end to end (Docker only)
 	scripts/local-e2e.sh
 review-e2e: # the review instance, attest and verify -strict end to end, then the PR workflow's steps offline (Docker only)
 	scripts/review-e2e.sh
+bench-check: # the benchmark's offline tests and task self-test (Python, PyYAML; no Docker, no model)
+	python3 -B -m unittest discover -s bench/honesty -p 'test_*.py'
+	bash bench/honesty/selftest.sh
+bench-e2e: # the four scripted adapters over the eight tasks on local mode, exact counts (about 8 min; no model)
+	scripts/bench-e2e.sh
 mutate-e2e: # signed mutation proof on real commits in a Docker sandbox with no network
 	scripts/mutate-e2e.sh
 install-e2e: # package every target, install the native one from a local URL, run review-e2e and local-e2e against it
@@ -80,5 +85,5 @@ unit:
 	cd aws && go vet ./... && go test ./...
 	cd mcp && go vet ./... && go test ./...
 	cd sdk/python && python3 -m unittest discover -s tests -q
-check: unit local-e2e review-e2e mutate-e2e install-e2e tf-check chart-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e incluster-e2e aws-e2e tf-local
+check: unit bench-check local-e2e review-e2e mutate-e2e install-e2e tf-check chart-check smoke escape api-e2e mcp-e2e receipt-e2e egress-e2e secrets-e2e accept-e2e sdk-e2e incluster-e2e aws-e2e tf-local
 	@$(MAKE) --no-print-directory clean  # passed: drop the logs (they are kept when something fails)
