@@ -2,6 +2,9 @@
 
 Every code change ships in a tagged release (`vMAJOR.MINOR.PATCH`, 0.x until the first customer). Each release lists what changed and the check that proves it.
 
+## v0.31.3 (22 Dec 2026)
+- **Fix: the GitHub review workflow failed on pull requests that are up to date with the default branch.** `actions/checkout` leaves a shallow clone, and Git refused to copy a head that descends from its shallow commit into the review's own store ("shallow roots are not allowed to be updated"), so the run stopped before it verified anything. It failed closed: no wrong result was shown. `pr.sh fetch` now accepts the shallow boundary. Check: `make review-e2e` now uses a shallow workspace and a pull request branched from the tip of main; it fails with the same error without the fix. Live on GitHub in a private repository: the unchanged pull request gives PASS, and the same proof after a new commit gives MISMATCH.
+
 ## v0.31.2 (19 Dec 2026)
 - **Docs: verify quickstart and pilot guide (P7, Day 28).** `docs/quickstart-verify.md` takes a new user from the installed commands through a synthetic two-commit repository to all three outcomes in about 15 minutes: FAIL on the reviewer's check, PASS, and MISMATCH once the head moves. It needs no clone and no Go, and its policy pin uses `openssl` so it runs on macOS without `sha256sum`. `docs/pilot.md` covers the advisory pilot on one real repository: what to agree first, what to record (including which existing CI check covers the same ground) and how to stop. The README links both. Check: every code block in the quickstart, run in order as a fresh user with no Go on PATH against the v0.31.1 tarball, gives the documented decisions and exit codes (1, 0, 0, 1, 4), leaves no review container and removes the lab. Every relative link and anchor in the three files resolves. This is a self-test by the author. An independent participant is still pending.
 
