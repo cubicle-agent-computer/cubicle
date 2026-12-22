@@ -151,11 +151,12 @@ ok "legacy receipt verify on B's proof" "VERIFIED, revision shown"
 GH=$T/gh; mkdir -p "$GH"
 "${G[@]}" clone -q --bare "$W" "$GH/origin.git"
 git -C "$GH/origin.git" update-ref "refs/pull/$PR/head" "$B"
+git -C "$GH/origin.git" update-ref refs/heads/main "$A"   # the pull request branches from the tip of main
 E=$GH/evidence; mkdir -p "$E/proofs"; "${G[@]}" -C "$E" init -q
 cp "$T/proofs/B.json" "$E/proofs/$RB.json"
 "${G[@]}" -C "$E" add -A && "${G[@]}" -C "$E" commit -qm "proof for review $RB"; EV=$("${G[@]}" -C "$E" rev-parse HEAD)
 "${G[@]}" -C "$E" push -q "$GH/origin.git" HEAD:refs/heads/evidence
-"${G[@]}" clone -q "$GH/origin.git" "$GH/workspace"
+"${G[@]}" clone -q --depth 1 "file://$GH/origin.git" "$GH/workspace"   # shallow, as actions/checkout leaves it
 pr_json() { # pr_json HEAD [STATE] [HEAD_REPO_ID]
   printf '{"number":%s,"state":"%s","base":{"ref":"main","repo":{"id":%s,"full_name":"acme/pages"}},"head":{"sha":"%s","repo":{"id":%s}}}' \
     "$PR" "${2:-open}" "$REPO" "$1" "${3:-$REPO}" > "$GH/pr.json"

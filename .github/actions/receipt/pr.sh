@@ -55,7 +55,7 @@ case $cmd in
     got=$(git -C "$src" rev-parse --verify -q "refs/cubicle/pr-$pr^{commit}") || die "no commit for pull request $pr"
     [ "$got" = "$head" ] || die "pull request $pr is at $got, not $head: it moved, run again"
     git init -q --bare "$store"
-    git -C "$store" fetch -q --no-tags "$src" "refs/cubicle/pr-$pr:refs/cubicle/head"
+    git -C "$store" fetch -q --no-tags --update-shallow "$src" "refs/cubicle/pr-$pr:refs/cubicle/head"   # actions/checkout leaves src shallow
     [ "$(git -C "$store" rev-parse --verify -q "refs/cubicle/head^{commit}")" = "$head" ] || die "the store does not hold $head"
     # The proof is data from a separate evidence commit, never from the pull request's branch.
     if ! git -C "$src" cat-file -e "$ev^{commit}" 2>/dev/null; then
